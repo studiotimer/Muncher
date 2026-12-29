@@ -35,7 +35,7 @@ const KEY_DIR = {
   KeyW: UP,
 };
 
-const BEST_KEY = "muncher-resonance-best";
+const BEST_KEY = "muncher-foley-best";
 const TURN_BUFFER_SECONDS = 0.30;
 const DIFFICULTY_KEY = "muncher-difficulty";
 const DIFFICULTIES = Object.freeze({
@@ -231,35 +231,6 @@ function hideOverlay() {
   stage.classList.remove("dim");
 }
 
-const A2 = 110;
-const C3 = 130.81;
-const D3 = 146.83;
-const E3 = 164.81;
-const A3 = 220;
-const C4 = 261.63;
-const D4 = 293.66;
-const E4 = 329.63;
-const G4 = 392;
-const A4 = 440;
-const C5 = 523.25;
-const D5 = 587.33;
-const E5 = 659.25;
-const G5 = 783.99;
-const B5 = 987.77;
-const C6 = 1046.5;
-const E6 = 1318.51;
-const E2 = 82.41;
-const F2 = 87.31;
-const G2 = 98;
-const B2 = 123.47;
-const F3 = 174.61;
-const G3 = 196;
-const B3 = 246.94;
-const F4 = 349.23;
-const B4 = 493.88;
-const F5 = 698.46;
-const A5 = 880;
-
 // Original Neon Run score. Render three phase-aligned stems once, then let
 // the audio device clock play them. No per-frame note scheduling or reverb.
 const audio = {
@@ -344,7 +315,7 @@ function ensureAudio(){
   music.gain.value=.66;
   sfx.gain.value=.94;
   music.connect(master);sfx.connect(master);master.connect(ctx.destination);
-  Object.assign(audio,{ctx,master,music,sfx,buffers:renderScore(ctx)});
+  Object.assign(audio,{ctx,master,music,sfx,buffers:renderScore(ctx),foley:renderFoley(ctx)});
 }
 function cancelEffects(){
   for(const node of audio.effects){try{node.stop()}catch{}}
@@ -396,83 +367,74 @@ function tickMusic(){
     gain.gain.setTargetAtTime(mix[i],now,.025);
   });
 }
-// Immediate dry effects. Dispose of every completed voice and cancel pending
-// stings on mute/pause so they cannot spill into resumed gameplay.
-function voice({freq,dur=.2,type="sine",vol=.05,slide,delay=0,attack=.006,filter,harm=0}){
+// Original Muncher foley palette: bubbles, rubber, glass and ceramic.
+// Pre-render short, non-melodic cues once. Each gameplay event starts
+// a single buffer immediately on the audio clock.
+const FOLEY_STYLE="bubble-glass-v1";
+function renderFoley(ctx){
+  const result={},rate=SCORE_RATE;
+  function build(name,sec,level,shape){
+    const n=Math.round(rate*sec),b=ctx.createBuffer(1,n,rate),d=b.getChannelData(0);
+    let seed=0x315eac,soft=0,previous=0,max=0;
+    for(let i=0;i<n;i++){
+      seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+      const noise=seed/2147483648-1;
+      soft+=.15*(noise-soft);
+      const grit=noise-previous;previous=noise;
+      const t=i/rate;
+      const env=Math.min(1,i/28,(n-i)/100);
+      d[i]=env*shape(t,noise,soft,grit);max=Math.max(max,Math.abs(d[i]));
+    }
+    if(max>0)for(let i=0;i<n;i++)d[i]*=level/max;
+    result[name]=b;
+  }
+  const sin=(f,t)=>Math.sin(2*Math.PI*f*t);
+  const ring=(t,f,decay)=>t<0?0:Math.min(1,t*750)*Math.exp(-decay*t)*sin(f,t);
+  const bubbly=(t,f)=>Math.sin(2*Math.PI*(f*t+4*(1-Math.exp(-t*45))));
+  build("popA",.061,.145,(t,n)=>Math.exp(-t*71)*(bubbly(t,370)*.8+n*.15));
+  build("popB",.069,.145,(t,n)=>Math.exp(-t*62)*(bubbly(t,510)*.8+n*.12));
+  build("death",.66,.29,(t,n,s,g)=>{
+    // One squishy burst, rubbery wobble, then a scatter of tiny shards.
+    // No descending notes, bass sweep or shooter-style explosion.
+    const splat=Math.exp(-t*29)*(.7*s+.28*n+.25*sin(182,t));
+    const wobble=Math.exp(-t*12)*Math.sin(2*Math.PI*288*t+2.9*sin(17,t))*Math.min(1,t*100)*.4;
+    const shards=[.08,.137,.206,.31,.39].reduce((a,x,i)=>a+.13*ring(t-x,910+i*397+(i%2)*133,28),0);
+    return splat+wobble+shards;
+  });
+  build("crystal",.48,.23,(t,n)=>.42*ring(t,1237,7)+.21*ring(t,1921,9)+.18*ring(t-.04,2887,8)+.09*ring(t-.085,3511,12)+.15*n*Math.exp(-t*50));
+  build("clear",.61,.24,(t,n,s)=>.32*ring(t,798,5)+.23*ring(t-.09,1589,6)+.3*ring(t-.18,2311,9)+.18*ring(t-.22,3473,10)+.1*s*Math.exp(-t*18));
+  build("capture",.21,.2,(t,n,s)=>Math.exp(-t*18)*Math.sin(2*Math.PI*420*t+4*sin(23,t))*.7+Math.exp(-t*38)*s*.55);
+  build("bonus",.36,.2,(t,n)=>.5*ring(t,1417,11)+.3*ring(t-.04,2131,14)+.4*ring(t-.12,2981,18)+.1*n*Math.exp(-t*27));
+  build("life",.48,.23,(t,n,s)=>.42*ring(t,779,8)+.3*ring(t-.07,1183,9)+.3*ring(t-.13,1813,11)+.18*ring(t-.22,2719,14)+.13*s*Math.exp(-t*20));
+  build("ready",.29,.20,(t,n)=>.7*ring(t,655,20)+.5*ring(t-.095,1073,17)+.13*n*Math.exp(-t*40));
+  build("combo",.16,.18,(t,n)=>.52*ring(t,1147,27)+.33*ring(t-.028,2071,30)+.22*n*Math.exp(-t*45));
+  build("equip",.24,.19,(t,n,s)=>.75*ring(t,641,25)+.45*ring(t-.065,1333,23)+.4*s*Math.exp(-t*45));
+  build("dash",.32,.23,(t,n,s,g)=>Math.sin(Math.PI*t/.32)**2*(.57*g+.30*Math.sin(2*Math.PI*720*t+3.8*sin(34,t)))+.65*ring(t,1567,39));
+  build("danger",.18,.11,(t,n,s)=>.65*ring(t,615,55)+.5*ring(t-.082,519,59)+.16*s*Math.exp(-t*80));
+  return result;
+}
+function cue(name,rate=1){
   if(!audio.ctx||muted||document.hidden||audio.ctx.state!=="running")return;
-  const ctx=audio.ctx,start=ctx.currentTime+delay,osc=ctx.createOscillator(),gain=ctx.createGain();
-  osc.type=type;osc.frequency.setValueAtTime(freq,start);
-  if(slide)osc.frequency.exponentialRampToValueAtTime(Math.max(40,slide),start+dur);
-  const nodes=[osc,gain];
-  if(filter){
-    const low=ctx.createBiquadFilter();low.type="lowpass";low.frequency.value=filter;
-    osc.connect(low);low.connect(gain);nodes.push(low);
-  }else osc.connect(gain);
-  gain.gain.setValueAtTime(.0001,start);
-  gain.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),start+Math.min(attack,dur*.25));
-  gain.gain.exponentialRampToValueAtTime(.0001,start+dur);
+  const ctx=audio.ctx,buffer=audio.foley[name];
+  if(!buffer)return;
+  const src=ctx.createBufferSource();src.buffer=buffer;src.playbackRate.value=rate;
+  const nodes=[src];
   if(ctx.createStereoPanner){
-    const pan=ctx.createStereoPanner();pan.pan.value=(player.x/WIDTH-.5)*1.25;
-    gain.connect(pan);pan.connect(audio.sfx);nodes.push(pan);
-  }else gain.connect(audio.sfx);
-  audio.effects.add(osc);
-  osc.onended=()=>{audio.effects.delete(osc);nodes.forEach(n=>n.disconnect())};
-  osc.start(start);osc.stop(start+dur+.006);
+    const pan=ctx.createStereoPanner();pan.pan.value=Math.max(-.6,Math.min(.6,(player.x/WIDTH-.5)*1.2));
+    src.connect(pan);pan.connect(audio.sfx);nodes.push(pan);
+  }else src.connect(audio.sfx);
+  audio.effects.add(src);
+  src.onended=()=>{audio.effects.delete(src);nodes.forEach(n=>n.disconnect())};
+  src.start(ctx.currentTime);
 }
-function munch() {
-  dotFlip ^= 1;
-  voice({
-    freq: (dotFlip ? 1150 : 920)*(1+.07*(multi()-1)),
-    slide: 260,
-    dur: 0.045,
-    type: "triangle",
-    vol: 0.075,
-    filter: 2500,
-    attack: 0.001,
-  });
-}
-
-function powerSting() {
-  [C5, E5, G5, C6].forEach((freq, index) => {
-    voice({ freq, dur: 0.42, type: "sine", vol: 0.06, harm: 0.3, delay: index * 0.045 });
-  });
-}
-
-function deathSting() {
-  [E5, C5, G4, E4, C4].forEach((freq, index) => {
-    voice({ freq, dur: 0.34, slide: freq * 0.82, type: "sine", vol: 0.07, delay: index * 0.15, attack: 0.02 });
-  });
-}
-
-function clearSting() {
-  [C5, E5, G5, C6, E6].forEach((freq, index) => {
-    voice({ freq, dur: 0.48, type: "sine", vol: 0.065, harm: 0.38, delay: index * 0.09 });
-  });
-}
-
-function chompSting(chain) {
-  const root = [C5, E5, G5, C6][Math.min(chain, 3)];
-  voice({ freq: root, dur: 0.22, type: "sine", vol: 0.07, harm: 0.45, attack: 0.005 });
-  voice({ freq: root * 1.5, dur: 0.28, type: "triangle", vol: 0.04, delay: 0.04 });
-}
-
-function fruitSting() {
-  [349.23, A4, C5, E5, G5].forEach((freq, index) => {
-    voice({ freq, dur: 0.5, type: "triangle", vol: 0.05, harm: 0.16, delay: index * 0.042 });
-  });
-}
-
-function extraLifeSting() {
-  [C5, E5, G5, C6].forEach((freq, index) => {
-    voice({ freq, dur: 0.36, type: "sine", vol: 0.07, harm: 0.4, delay: index * 0.08 });
-  });
-}
-
-function startSting() {
-  [A4, C5, E5, A4 * 2].forEach((freq, index) => {
-    voice({ freq, dur: 0.34, type: "sine", vol: 0.06, harm: 0.25, delay: index * 0.1 });
-  });
-}
+function munch(){dotFlip^=1;cue(dotFlip?"popA":"popB",1+.04*(multi()-1))}
+function powerSting(){cue("crystal")}
+function deathSting(){cancelEffects();cue("death")}
+function clearSting(){cancelEffects();cue("clear")}
+function chompSting(chain){cue("capture",1+.13*Math.min(chain,3))}
+function fruitSting(){cue("bonus")}
+function extraLifeSting(){cue("life")}
+function startSting(){cue("ready")}
 
 function flushBest() {
   if (!bestDirty) return;
@@ -918,7 +880,7 @@ function eatAt(actor) {
       burst(center.x,center.y,tile==="o"?skin[1]:"#ffcf6f",tile==="o"?24:3);
       if(multi()>before){
         floaters.push({x:center.x,y:center.y-14,text:"×"+multi(),life:.8});
-        voice({freq:440,slide:440+multi()*154,dur:.23,vol:.08});
+        cue("combo",1+.06*multi());
       }
       if (tile === "o") {
         addScore(50*multi());
@@ -1112,7 +1074,7 @@ function equip(n){
   ui("eyebrow").textContent="Neon run";
   hideOverlay();
   nextLevel();
-  voice({freq:300,slide:800,dur:.32,vol:.09});
+  cue("equip");
 }
 function nextLevel() {
   floaters=[];
@@ -1191,8 +1153,7 @@ function dash(){
   if(state!=="play"||charge<24||dashTime>0)return;
   charge=0;dashTime=kit===1?.9:.56;
   burst(player.x,player.y,skin[1],22);
-  voice({freq:120,slide:940,type:"sawtooth",filter:1300,dur:.28,vol:.065,attack:.01});
-  voice({freq:280,slide:52,dur:.42,vol:.13});
+  cue("dash");
   syncPanel();
 }
 function effects(dt){
@@ -1209,8 +1170,7 @@ function effects(dt){
   warning-=dt;
   if(warning<=0&&frightLeft<=0&&!dashTime&&ghosts.some(g=>isDangerous(g)&&dist(g.x,g.y,player.x,player.y)<62)){
     warning=.62;
-    voice({freq:100,slide:58,dur:.2,vol:.105});
-    voice({freq:86,slide:54,dur:.16,vol:.07,delay:.14});
+    cue("danger");
   }
 }
 function disc(c,x,y,r,color){

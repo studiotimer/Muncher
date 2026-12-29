@@ -66,7 +66,7 @@ function game(initial = {}) {
 }
 
 test("Normal preserves baseline speeds and uses a revision-specific record", () => {
-  const g = game({ "muncher-best": "9999", "muncher-resonance-best-normal": "4321" });
+  const g = game({ "muncher-best": "9999", "muncher-foley-best-normal": "4321" });
   assert.equal(g.run("state"), "menu");
   assert.equal(g.run("difficulty"), "normal");
   assert.equal(g.elements.best.textContent, "4321");
@@ -109,14 +109,14 @@ test("Difficulty is locked during play and pause, and can change on game over", 
 });
 
 test("Records are separate and selected mode persists across reloads", () => {
-  const g = game({ "muncher-best": "700", "muncher-flow-best-normal": "999", "muncher-resonance-best-normal": "100" });
+  const g = game({ "muncher-best": "700", "muncher-flow-best-normal": "999", "muncher-foley-best-normal": "100" });
   g.select("easy");
   g.run("startGame(); addScore(250); lives = 1; finishDeath()");
-  assert.equal(g.values.get("muncher-resonance-best-easy"), "250");
+  assert.equal(g.values.get("muncher-foley-best-easy"), "250");
   g.select("hard");
   assert.equal(g.elements.best.textContent, "0000");
   g.run("startGame(); addScore(300); lives = 1; finishDeath()");
-  assert.equal(g.values.get("muncher-resonance-best-hard"), "300");
+  assert.equal(g.values.get("muncher-foley-best-hard"), "300");
   g.select("normal");
   assert.equal(g.elements.best.textContent, "0100");
   assert.equal(g.values.get("muncher-best"), "700");
@@ -373,7 +373,7 @@ test("Audio score renders distinct aligned stems and changes intensity without r
   const g=game();
   const result=g.run(`(()=>{
     class Param{constructor(){this.value=0} cancelScheduledValues(){} setTargetAtTime(v){this.value=v} setValueAtTime(v){this.value=v} exponentialRampToValueAtTime(v){this.value=v}}
-    class Node{constructor(){this.gain=new Param();this.frequency=new Param();this.pan=new Param();this.stopped=false}connect(){}disconnect(){}start(t,offset){this.startAt=t;this.offset=offset}stop(){this.stopped=true}}
+    class Node{constructor(){this.gain=new Param();this.frequency=new Param();this.pan=new Param();this.playbackRate=new Param();this.stopped=false}connect(){}disconnect(){}start(t,offset){this.startAt=t;this.offset=offset}stop(){this.stopped=true}}
     globalThis.AudioContext=class{
       constructor(opts){this.options=opts;this.currentTime=0;this.state="running"}
       createGain(){return new Node()}
@@ -385,6 +385,11 @@ test("Audio score renders distinct aligned stems and changes intensity without r
     };
     ensureAudio();startGame();state="play";tickMusic();
     const old=audio.stems.map(s=>s.src);
+    const palette=Object.values(audio.foley);
+    const unique=palette.length===13&&new Set(palette.map(b=>b.getChannelData(0).slice(0,160).join(","))).size===13;
+    const safe=palette.every(b=>b.getChannelData(0).every(v=>Number.isFinite(v)&&Math.abs(v)<=.3));
+    munch();const oldCue=[...audio.effects];deathSting();
+    const death=oldCue.every(src=>src.stopped)&&audio.effects.size===1&&[...audio.effects][0].buffer===audio.foley.death&&[...audio.effects][0].startAt===audio.ctx.currentTime;
     const peak=audio.buffers.map(b=>b.getChannelData(0).reduce((p,v)=>Math.max(p,Math.abs(v)),0));
     const aligned=audio.buffers.every(b=>b.duration===audio.buffers[0].duration);
     phase="chase";tickMusic();
@@ -396,9 +401,12 @@ test("Audio score renders distinct aligned stems and changes intensity without r
     const stopped=audio.stems.length===0&&old.every(s=>s.stopped)&&effects.every(s=>s.stopped)&&audio.effects.size===0;
     resume();const resumed=audio.stems.every(s=>s.src.offset>2.9&&s.src.offset<=3);
     setMuted(true);const silent=audio.stems.length===0&&audio.master.gain.value===0;
-    return {peak,aligned,chase,power,stopped,resumed,silent};
+    return {peak,aligned,chase,power,stopped,resumed,silent,unique,safe,death};
   })()`);
   assert.equal(result.aligned,true);
+  assert.equal(result.unique,true);
+  assert.equal(result.safe,true);
+  assert.equal(result.death,true);
   assert.equal(result.chase,true);
   assert.equal(result.power,true);
   assert.equal(result.stopped,true);
