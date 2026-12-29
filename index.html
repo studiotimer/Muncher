@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Muncher</title>
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
   <main id="cabinet">
@@ -37,6 +37,12 @@
             <option value="hard">Hard</option>
           </select>
           <p id="difficulty-desc">Balanced chase · 3 lives</p>
+          <div class="opponent-guide" aria-label="Opponent strategies">
+            <span title="Follows your last known position"><i style="--role:#ff5d73"></i>Tracker</span>
+            <span title="Patrols nearby intersections"><i style="--role:#ff8ec9"></i>Gatekeeper</span>
+            <span title="Guards pellet-rich areas"><i style="--role:#5ee0ff"></i>Harvester</span>
+            <span title="Covers neglected routes"><i style="--role:#ffb020"></i>Scout</span>
+          </div>
         </div>
         <button id="play" type="button">Play</button>
       </div>
@@ -57,6 +63,6 @@
     <p id="status" class="sr" aria-live="polite"></p>
   </main>
   <script src="maze.js?v=4"></script>
-  <script src="game.js?v=6"></script>
+  <script src="game.js?v=7"></script>
 </body>
 </html>

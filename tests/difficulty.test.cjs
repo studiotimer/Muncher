@@ -66,7 +66,7 @@ function game(initial = {}) {
 }
 
 test("Normal preserves baseline speeds and uses a revision-specific record", () => {
-  const g = game({ "muncher-best": "9999", "muncher-flow-best-normal": "4321" });
+  const g = game({ "muncher-best": "9999", "muncher-ai-best-normal": "4321" });
   assert.equal(g.run("state"), "menu");
   assert.equal(g.run("difficulty"), "normal");
   assert.equal(g.elements.best.textContent, "4321");
@@ -109,17 +109,18 @@ test("Difficulty is locked during play and pause, and can change on game over", 
 });
 
 test("Records are separate and selected mode persists across reloads", () => {
-  const g = game({ "muncher-best": "700", "muncher-flow-best-normal": "100" });
+  const g = game({ "muncher-best": "700", "muncher-flow-best-normal": "999", "muncher-ai-best-normal": "100" });
   g.select("easy");
   g.run("startGame(); addScore(250); lives = 1; finishDeath()");
-  assert.equal(g.values.get("muncher-flow-best-easy"), "250");
+  assert.equal(g.values.get("muncher-ai-best-easy"), "250");
   g.select("hard");
   assert.equal(g.elements.best.textContent, "0000");
   g.run("startGame(); addScore(300); lives = 1; finishDeath()");
-  assert.equal(g.values.get("muncher-flow-best-hard"), "300");
+  assert.equal(g.values.get("muncher-ai-best-hard"), "300");
   g.select("normal");
   assert.equal(g.elements.best.textContent, "0100");
   assert.equal(g.values.get("muncher-best"), "700");
+  assert.equal(g.values.get("muncher-flow-best-normal"), "999");
   g.select("easy");
   const reopened = game(Object.fromEntries(g.values));
   assert.equal(reopened.run("difficulty"), "easy");
@@ -236,4 +237,81 @@ test("Enemy release counts only active life time and new pellets, scaled by diff
     g.run("pelletsEaten+=Math.ceil(ghosts[1].releaseDots*DIFFICULTIES[difficulty].releaseScale)");
     assert.equal(g.run("canLeave(ghosts[1])"),true);
   }
+});
+
+test("Navigation routes respect walls, doors and wrap tunnels", () => {
+  const g=game();
+  assert.equal(g.run("NAV.links[navCell(door)]"),null);
+  assert.equal(g.run("NAV.links[navCell(homes[1])]"),null);
+  assert.equal(g.run("distanceField(navCell({c:0,r:13}))[navCell({c:18,r:13})]"),1);
+  assert.equal(g.run("distanceField(navCell({c:8,r:4}))[navCell({c:10,r:4})] > 2"),true);
+  assert.equal(g.run("NAV.cells.every(id=>distanceField(navCell({c:9,r:22}))[id]>=0)"),true);
+  assert.equal(g.run("NAV.cells.every(id=>NAV.links[id].every(n=>NAV.links[n].includes(id)))"),true);
+  assert.equal(g.run("distanceField(navCell({c:9,r:22}))===distanceField(navCell({c:9,r:22}))"),true);
+});
+
+test("Tracking samples player position at different difficulty-specific intervals",()=>{
+  for(const mode of ["easy","normal","hard"]){
+    const g=game();
+    g.select(mode);
+    g.run("startGame(); ghosts[0].mode='chase'; lifeTime=1");
+    const first=g.run("opponentTarget(ghosts[0])");
+    g.run("Object.assign(player,cellCenter(14,22)); lifeTime=1+DIFFICULTIES[difficulty].sightDelay*0.5");
+    assert.equal(g.run("opponentTarget(ghosts[0])"),first);
+    g.run("lifeTime=1+DIFFICULTIES[difficulty].sightDelay+.01");
+    assert.equal(g.run("opponentTarget(ghosts[0])"),g.run("navCell(tileOf(player))"));
+    assert.notEqual(g.run("opponentTarget(ghosts[0])"),first);
+  }
+  const g=game();
+  assert.equal(g.run("DIFFICULTIES.easy.sightDelay > DIFFICULTIES.normal.sightDelay && DIFFICULTIES.normal.sightDelay > DIFFICULTIES.hard.sightDelay"),true);
+});
+
+test("Different opponent roles choose valid, persistent, distinct junction plans",()=>{
+  const g=game();
+  g.run("startGame(); phase='chase'; ghosts.forEach((x,i)=>{x.mode='chase'; Object.assign(x,cellCenter([1,4,14,17][i],22))}); lifeTime=10");
+  assert.equal(g.run("ghosts.map(x=>x.role).join(',')"),"Tracker,Gatekeeper,Harvester,Scout");
+  assert.equal(g.run("opponentTarget(ghosts[0])"),g.run("navCell(tileOf(player))"));
+  const targets=g.run("ghosts.slice(1).map(g=>opponentTarget(g)).join(',')");
+  assert.equal(g.run("ghosts.slice(1).every(g=>NAV.junctions.includes(g.plan))"),true);
+  assert.equal(g.run("new Set(ghosts.slice(1).map(g=>g.plan)).size >= 2"),true);
+  g.run("lifeTime+=.1");
+  assert.equal(g.run("ghosts.slice(1).map(g=>opponentTarget(g)).join(',')"),targets);
+  g.run("placeActors()");
+  assert.equal(g.run("ghosts.every(g=>g.plan===-1&&g.seen===-1)"),true);
+});
+
+test("Returning opponents can find their way home from every public tile",()=>{
+  const g=game();
+  assert.equal(g.run(`(()=>{
+    const ghost=ghosts[0];
+    for(const id of NAV.cells){
+      const {c,r}=cellFromNav(id);
+      Object.assign(ghost,cellCenter(c,r),{mode:"eyes",dir:RIGHT});
+      let count=0;
+      while(ghost.mode==="eyes" && count++<ROWS*COLS*TILE) {
+        if(!nudge(ghost)) return false;
+      }
+      if(ghost.mode!=="house") return false;
+    }
+    return true;
+  })()`),true);
+});
+
+test("Frightened and chase decisions never choose a prohibited corridor",()=>{
+  const g=game();
+  assert.equal(g.run(`(()=>{
+    const ghost=ghosts[0];
+    for(const difficultyName of ["easy","normal","hard"]){
+      setDifficulty(difficultyName);
+      for(const mode of ["scatter","chase","frightened"]){
+        for(const id of NAV.cells){
+          const {c,r}=cellFromNav(id);
+          Object.assign(ghost,cellCenter(c,r),{mode,dir:RIGHT});
+          steerGhost(ghost);
+          if(!canStep(ghost,ghost.dir)) return false;
+        }
+      }
+    }
+    return true;
+  })()`),true);
 });

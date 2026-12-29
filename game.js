@@ -16,10 +16,10 @@ const OPP = [LEFT, UP, RIGHT, DOWN];
 const ANGLE = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
 
 const PHASES = [
-  ["scatter", 7],
-  ["chase", 20],
-  ["scatter", 7],
-  ["chase", 20],
+  ["scatter", 9],
+  ["chase", 18],
+  ["scatter", 6],
+  ["chase", 26],
   ["scatter", 5],
   ["chase", 9999],
 ];
@@ -35,13 +35,13 @@ const KEY_DIR = {
   KeyW: UP,
 };
 
-const BEST_KEY = "muncher-flow-best";
+const BEST_KEY = "muncher-ai-best";
 const TURN_BUFFER_SECONDS = 0.30;
 const DIFFICULTY_KEY = "muncher-difficulty";
 const DIFFICULTIES = Object.freeze({
-  easy: { label: "Easy", lives: 4, ghostSpeed: 0.85, powerTime: 1.35, releaseScale: 1.4, description: "4 lives · slower opponents · longer power-ups · later pursuit" },
-  normal: { label: "Normal", lives: 3, ghostSpeed: 1, powerTime: 1, releaseScale: 1, description: "Balanced chase · 3 lives" },
-  hard: { label: "Hard", lives: 2, ghostSpeed: 1.13, powerTime: 0.75, releaseScale: 0.8, description: "2 lives · faster opponents · shorter power-ups · earlier pursuit" },
+  easy: { label: "Easy", lives: 4, ghostSpeed: 0.85, powerTime: 1.35, releaseScale: 1.4, sightDelay: 1.25, planTime: 4.0, detour: 0.24, flee: 0.15, description: "4 lives · slower opponents · longer power-ups · later pursuit" },
+  normal: { label: "Normal", lives: 3, ghostSpeed: 1, powerTime: 1, releaseScale: 1, sightDelay: 0.62, planTime: 2.7, detour: 0.07, flee: 0.65, description: "Balanced chase · 3 lives" },
+  hard: { label: "Hard", lives: 2, ghostSpeed: 1.13, powerTime: 0.75, releaseScale: 0.8, sightDelay: 0.24, planTime: 1.5, detour: 0, flee: 0.9, description: "2 lives · faster opponents · shorter power-ups · earlier pursuit" },
 });
 const MUTE_KEY = "muncher-muted";
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -97,6 +97,11 @@ let turnBuffer = 0;
 
 const door = findCells("-")[0];
 const homes = findCells("H");
+const OPPONENT_ROLES = ["Tracker", "Gatekeeper", "Harvester", "Scout"];
+// The maze geometry never changes within this build. Cache distance fields by
+// destination, so AI decisions need only a few lookups at corridor centers.
+const NAV = buildNavigation();
+const routeCache = new Map();
 
 const player = {
   kind: "player",
@@ -122,6 +127,12 @@ function makeGhost(id, color, scatter, home) {
     color,
     scatter,
     home,
+    role: OPPONENT_ROLES[id],
+    plan: -1,
+    planUntil: 0,
+    seen: -1,
+    nextSight: 0,
+    planMode: null,
     x: 0,
     y: 0,
     dir: LEFT,
@@ -664,6 +675,7 @@ function placeActors() {
     ghost.y = spot.y;
     ghost.acc = 0;
     ghost.penTimer = 0;
+    resetOpponentPlan(ghost);
     if (index === 0) {
       ghost.mode = phase;
       ghost.dir = LEFT;
@@ -842,51 +854,166 @@ function steerGhost(ghost) {
     }
   }
 
-  const options = [];
-  for (let dir = 0; dir < 4; dir++) {
-    if (dir === OPP[ghost.dir]) continue;
-    if (canStep(ghost, dir)) options.push(dir);
-  }
-  if (!options.length) {
-    if (canStep(ghost, OPP[ghost.dir])) ghost.dir = OPP[ghost.dir];
-    return;
-  }
+  const all = [RIGHT, DOWN, LEFT, UP].filter(dir => canStep(ghost, dir));
+  const forward = all.filter(dir => dir !== OPP[ghost.dir]);
+  const options = ghost.mode === "eyes" ? all : (forward.length ? forward : all);
+  if (!options.length) return;
   if (ghost.mode === "frightened") {
-    ghost.dir = options[Math.floor(Math.random() * options.length)];
+    ghost.planMode = null;
+    const here = navCell(tileOf(player));
+    const distances = distanceField(here);
+    const flee = Math.random() < DIFFICULTIES[difficulty].flee;
+    ghost.dir = flee && distances
+      ? rankRoutes(ghost, options, distances, true)[0]
+      : options[Math.floor(Math.random() * options.length)];
     return;
   }
 
-  const target = ghostTarget(ghost);
-  let best = options[0];
-  let bestDist = Infinity;
-  for (const dir of options) {
-    const nc = mod(c + VX[dir], COLS);
-    const nr = r + VY[dir];
-    const dist = (nc - target.c) ** 2 + (nr - target.r) ** 2;
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = dir;
-    }
+  if (ghost.mode === "eyes") {
+    ghost.planMode = null;
+    const field = distanceField(navCell({ c: door.c, r: door.r - 1 }));
+    ghost.dir = rankRoutes(ghost, options, field)[0];
+    return;
   }
-  ghost.dir = best;
+
+  const target = opponentTarget(ghost);
+  const ranked = rankRoutes(ghost, options, distanceField(target));
+  // Lower difficulty sometimes chooses a legal, non-optimal route.
+  // Do not roll on straight corridors or alter the returning-eye route.
+  ghost.dir = ranked.length > 1 && Math.random() < DIFFICULTIES[difficulty].detour
+    ? ranked[1 + Math.floor(Math.random() * (ranked.length - 1))]
+    : ranked[0];
 }
 
-function ghostTarget(ghost) {
-  if (ghost.mode === "eyes") return { c: door.c, r: door.r - 1 };
-  if (phase === "scatter" && ghost.mode !== "chase") return ghost.scatter;
-  const here = tileOf(player);
-  if (ghost.id === 0) return here;
-  if (ghost.id === 1) {
-    return { c: here.c + VX[player.dir] * 4, r: here.r + VY[player.dir] * 4 };
+function navCell({ c, r }) {
+  return r < 0 || r >= ROWS ? -1 : r * COLS + mod(c, COLS);
+}
+
+function cellFromNav(id) {
+  return { c: id % COLS, r: Math.floor(id / COLS) };
+}
+
+function buildNavigation() {
+  const n = ROWS * COLS;
+  const links = Array(n).fill(null);
+  const floor = id => id >= 0 && id < n && ".o+".includes(MAZE_ROWS[Math.floor(id / COLS)][id % COLS]);
+  const cells = [];
+  for (let id = 0; id < n; id++) {
+    if (!floor(id)) continue;
+    cells.push(id);
+    const { c, r } = cellFromNav(id);
+    links[id] = [RIGHT, DOWN, LEFT, UP].map(dir => navCell({c: c + VX[dir], r: r + VY[dir]})).filter(floor);
   }
-  if (ghost.id === 2) {
-    const ahead = { c: here.c + VX[player.dir] * 2, r: here.r + VY[player.dir] * 2 };
-    const lead = tileOf(ghosts[0]);
-    return { c: ahead.c * 2 - lead.c, r: ahead.r * 2 - lead.r };
+  return { links, cells, junctions: cells.filter(id => links[id].length >= 3) };
+}
+
+function distanceField(target) {
+  if (!NAV.links[target]) return null;
+  if (routeCache.has(target)) return routeCache.get(target);
+  const field = new Int16Array(ROWS * COLS).fill(-1);
+  const queue = [target];
+  field[target] = 0;
+  for (let i = 0; i < queue.length; i++) {
+    const id = queue[i];
+    for (const neighbor of NAV.links[id]) {
+      if (field[neighbor] >= 0) continue;
+      field[neighbor] = field[id] + 1;
+      queue.push(neighbor);
+    }
   }
-  const me = tileOf(ghost);
-  const away = Math.hypot(here.c - me.c, here.r - me.r) > 8;
-  return away ? here : ghost.scatter;
+  routeCache.set(target, field);
+  return field;
+}
+
+function pathLength(field, id) {
+  const distance = field?.[id];
+  return distance >= 0 ? distance : Infinity;
+}
+
+function rankRoutes(ghost, options, field, flee = false) {
+  const {c,r} = tileOf(ghost);
+  const rank = dir => {
+    const distance = pathLength(field, navCell({ c:c+VX[dir], r:r+VY[dir] }));
+    return distance === Infinity ? Infinity : (flee ? -distance : distance);
+  };
+  return options.slice().sort((a,b) => {
+    const av=rank(a), bv=rank(b);
+    return av === bv ? (a+ghost.id)%4-(b+ghost.id)%4 : av-bv;
+  });
+}
+
+function resetOpponentPlan(ghost) {
+  ghost.plan = -1;
+  ghost.planUntil = 0;
+  ghost.seen = -1;
+  ghost.nextSight = 0;
+  ghost.planMode = null;
+}
+
+function observedPlayer(ghost) {
+  if (ghost.seen < 0 || lifeTime >= ghost.nextSight) {
+    ghost.seen = navCell(tileOf(player));
+    ghost.nextSight = lifeTime + DIFFICULTIES[difficulty].sightDelay;
+  }
+  return ghost.seen;
+}
+
+function pelletDensity(id) {
+  const field = distanceField(id);
+  let count = 0;
+  for (const cell of NAV.cells) {
+    const d = field[cell];
+    if (d < 0 || d > 4) continue;
+    const {c,r} = cellFromNav(cell);
+    if (grid[r][c] === "." || grid[r][c] === "o") count++;
+  }
+  return count;
+}
+
+function opponentTarget(ghost) {
+  if (ghost.planMode !== ghost.mode) {
+    resetOpponentPlan(ghost);
+    ghost.planMode = ghost.mode;
+  }
+  if (ghost.mode !== "chase") return navCell(ghost.scatter);
+  const seen = observedPlayer(ghost);
+  if (ghost.id === 0) return seen;
+  const me = navCell(tileOf(ghost));
+  if (ghost.plan >= 0 && ghost.plan !== me && lifeTime < ghost.planUntil) return ghost.plan;
+
+  const fromMe = distanceField(me);
+  const fromPlayer = distanceField(seen);
+  const otherFields = ghosts.filter(g => g !== ghost && isDangerous(g))
+    .map(g => distanceField(navCell(tileOf(g)))).filter(Boolean);
+  // Replan only after arrival or a timeout. Distinct roles use real corridor
+  // distances, not straight-line projections through walls.
+  let best = -1;
+  let bestScore = -Infinity;
+  for (const id of NAV.junctions) {
+    if (id === me || id === seen) continue;
+    const d = pathLength(fromMe,id);
+    const p = pathLength(fromPlayer,id);
+    if (!Number.isFinite(d) || !Number.isFinite(p)) continue;
+    const occupied = ghosts.some(g => g !== ghost && g.mode === "chase" && g.plan === id);
+    const spread = Math.min(12, ...otherFields.map(f => pathLength(f,id)));
+    let value;
+    if (ghost.id === 1) {
+      // Gatekeeper: circulate through nearby intersections ahead of pursuit.
+      value = -Math.abs(p - 5) * 2.5 - d * 0.6;
+    } else if (ghost.id === 2) {
+      // Harvester: guard the areas with the densest remaining collectibles.
+      value = pelletDensity(id) * 1.5 - d * 0.45 - p * 0.08;
+    } else {
+      // Scout: cover routes that the rest of the group is neglecting.
+      value = spread * 1.5 - Math.abs(p - 9) * 0.75 - d * 0.35;
+    }
+    if (occupied) value -= 12;
+    if (id === ghost.plan) value -= 3;
+    if (value > bestScore) { bestScore=value;best=id; }
+  }
+  ghost.plan = best >= 0 ? best : seen;
+  ghost.planUntil = lifeTime + DIFFICULTIES[difficulty].planTime + ghost.id * .17;
+  return ghost.plan;
 }
 
 function queueDir(dir) {
@@ -952,12 +1079,14 @@ function frighten() {
   for (const ghost of ghosts) {
     if (ghost.mode === "chase" || ghost.mode === "scatter" || ghost.mode === "frightened") {
       ghost.mode = "frightened";
+      resetOpponentPlan(ghost);
       ghost.dir = OPP[ghost.dir];
     } else if (ghost.mode === "leave") {
       const { c, r } = tileOf(ghost);
       const tile = grid[r][c];
       if (tile !== "H" && tile !== "-") {
         ghost.mode = "frightened";
+        resetOpponentPlan(ghost);
         ghost.dir = OPP[ghost.dir];
       }
     }
@@ -986,6 +1115,7 @@ function catchGhosts() {
     frightChain++;
     addScore(points);
     ghost.mode = "eyes";
+    resetOpponentPlan(ghost);
     floaters.push({ x: ghost.x, y: ghost.y, text: String(points), life: 1 });
     chompSting(frightChain - 1);
   }
@@ -1016,6 +1146,7 @@ function advancePhase() {
   for (const ghost of ghosts) {
     if (ghost.mode === "chase" || ghost.mode === "scatter") {
       ghost.mode = phase;
+      resetOpponentPlan(ghost);
       ghost.dir = OPP[ghost.dir];
     }
   }
@@ -1520,7 +1651,7 @@ placeActors();
 fit();
 hud();
 renderLives();
-showOverlay("Muncher", "Eat every pellet. Energizers turn the ghosts around.", "Play");
+showOverlay("Muncher", "Clear the maze. Each opponent has a different patrol strategy; energizers send them running.", "Play");
 setStatus("Muncher. Press Play.");
 
 let last = performance.now();
