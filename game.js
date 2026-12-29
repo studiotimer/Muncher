@@ -35,12 +35,13 @@ const KEY_DIR = {
   KeyW: UP,
 };
 
-const BEST_KEY = "muncher-best";
+const BEST_KEY = "muncher-flow-best";
+const TURN_BUFFER_SECONDS = 0.30;
 const DIFFICULTY_KEY = "muncher-difficulty";
 const DIFFICULTIES = Object.freeze({
-  easy: { label: "Easy", lives: 4, ghostSpeed: 0.85, powerTime: 1.35, description: "Slower opponents · 4 lives · longer power-ups" },
-  normal: { label: "Normal", lives: 3, ghostSpeed: 1, powerTime: 1, description: "Original pace · 3 lives" },
-  hard: { label: "Hard", lives: 2, ghostSpeed: 1.13, powerTime: 0.75, description: "Faster opponents · 2 lives · shorter power-ups" },
+  easy: { label: "Easy", lives: 4, ghostSpeed: 0.85, powerTime: 1.35, releaseScale: 1.4, description: "4 lives · slower opponents · longer power-ups · later pursuit" },
+  normal: { label: "Normal", lives: 3, ghostSpeed: 1, powerTime: 1, releaseScale: 1, description: "Balanced chase · 3 lives" },
+  hard: { label: "Hard", lives: 2, ghostSpeed: 1.13, powerTime: 0.75, releaseScale: 0.8, description: "2 lives · faster opponents · shorter power-ups · earlier pursuit" },
 });
 const MUTE_KEY = "muncher-muted";
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -85,12 +86,14 @@ let anim = 0;
 let fruit = null;
 let fruitSpawned = false;
 let floaters = [];
-let levelMark = 0;
+let lifeTime = 0;
+let lifePelletsStart = 0;
 let dotFlip = 0;
 let muted = false;
 let bestDirty = false;
 let lastBestFlush = 0;
-const heldDirs = [];
+const heldInputs = new Map();
+let turnBuffer = 0;
 
 const door = findCells("-")[0];
 const homes = findCells("H");
@@ -100,7 +103,7 @@ const player = {
   x: 0,
   y: 0,
   dir: LEFT,
-  nextDir: LEFT,
+  nextDir: null,
   acc: 0,
   moving: false,
 };
@@ -166,8 +169,8 @@ function saveSetting(key, value) {
 }
 
 function bestKey() {
-  // Keep existing Normal high scores under the original storage key.
-  return difficulty === "normal" ? BEST_KEY : `${BEST_KEY}-${difficulty}`;
+  // New movement and release balance gets a separate record table.
+  return `${BEST_KEY}-${difficulty}`;
 }
 
 function setDifficulty(next) {
@@ -649,7 +652,9 @@ function placeActors() {
   player.x = start.x;
   player.y = start.y;
   player.dir = LEFT;
-  player.nextDir = LEFT;
+  clearInput();
+  lifeTime = 0;
+  lifePelletsStart = pelletsEaten;
   player.acc = 0;
   player.moving = false;
   const outside = cellCenter(door.c, door.r - 1);
@@ -718,12 +723,11 @@ function canStep(actor, dir) {
   return passable(c + VX[dir], r + VY[dir], actor);
 }
 
-function levelTime() {
-  return (performance.now() - levelMark) / 1000;
-}
-
 function canLeave(ghost) {
-  return ghost.penTimer <= 0 && (pelletsEaten >= ghost.releaseDots || levelTime() >= ghost.releaseTime);
+  // Only active play counts. After losing a life, allow time to find a route again.
+  const scale = DIFFICULTIES[difficulty].releaseScale;
+  return ghost.penTimer <= 0 && (pelletsEaten - lifePelletsStart >= Math.ceil(ghost.releaseDots * scale) ||
+    lifeTime >= ghost.releaseTime * scale);
 }
 
 function speedOf(actor) {
@@ -735,42 +739,36 @@ function speedOf(actor) {
   return 2.25 * mul * DIFFICULTIES[difficulty].ghostSpeed;
 }
 
-function pixelsUntilCenter(actor) {
-  const half = TILE / 2;
-  if (actor.dir === RIGHT || actor.dir === LEFT) {
-    const mark = mod(Math.round(actor.x), TILE);
-    if (actor.dir === RIGHT) return mark <= half ? half - mark || TILE : TILE - mark + half;
-    return mark >= half ? mark - half || TILE : mark + half;
-  }
-  const mark = mod(Math.round(actor.y), TILE);
-  if (actor.dir === DOWN) return mark <= half ? half - mark || TILE : TILE - mark + half;
-  return mark >= half ? mark - half || TILE : mark + half;
+function latestHeldDir() {
+  let latest = null;
+  for (const dir of heldInputs.values()) latest = dir;
+  return latest;
 }
 
-function cornerNow(actor) {
-  const dir = actor.nextDir;
-  if (dir == null || dir === actor.dir) return;
-  if (dir === OPP[actor.dir]) {
-    actor.dir = dir;
-    return;
-  }
-  const ahead = pixelsUntilCenter(actor);
-  if (ahead === TILE || ahead > 10) return;
-  const previousX = actor.x;
-  const previousY = actor.y;
-  actor.x += VX[actor.dir] * ahead;
-  actor.y += VY[actor.dir] * ahead;
-  if (actor.x < 0) actor.x += WIDTH;
-  if (actor.x >= WIDTH) actor.x -= WIDTH;
-  if (canStep(actor, dir)) actor.dir = dir;
-  else {
-    actor.x = previousX;
-    actor.y = previousY;
-  }
+function clearInput() {
+  heldInputs.clear();
+  player.nextDir = null;
+  turnBuffer = 0;
+}
+
+function queuedTurn() {
+  return turnBuffer > 0 && player.nextDir != null ? player.nextDir : latestHeldDir();
+}
+
+function applyPlayerTurn() {
+  const dir = queuedTurn();
+  if (dir == null) return;
+  // Reverse at any pixel. Every other turn happens on its actual tile center;
+  // input never moves the actor or grants free travel distance.
+  if (dir !== player.dir && dir !== OPP[player.dir] &&
+      !(atCenter(player) && canStep(player, dir))) return;
+  player.dir = dir;
+  player.nextDir = null;
+  turnBuffer = 0;
 }
 
 function nudge(actor) {
-  if (actor.kind === "player") cornerNow(actor);
+  if (actor.kind === "player") applyPlayerTurn();
   if (atCenter(actor)) {
     onCenter(actor);
     if (!canStep(actor, actor.dir)) return false;
@@ -799,7 +797,6 @@ function stepActor(actor, dt) {
 
 function onCenter(actor) {
   if (actor.kind === "player") {
-    if (canStep(actor, actor.nextDir)) actor.dir = actor.nextDir;
     return;
   }
   steerGhost(actor);
@@ -893,27 +890,26 @@ function ghostTarget(ghost) {
 }
 
 function queueDir(dir) {
+  if (state !== "play" && state !== "ready") return;
   player.nextDir = dir;
-  if (state !== "play") return;
-  if (player.dir === OPP[dir]) {
-    player.dir = dir;
-    return;
-  }
-  cornerNow(player);
-  if (atCenter(player) && canStep(player, dir)) player.dir = dir;
+  turnBuffer = TURN_BUFFER_SECONDS;
+  if (state === "play") applyPlayerTurn();
 }
 
-function pressDir(dir) {
-  const index = heldDirs.indexOf(dir);
-  if (index >= 0) heldDirs.splice(index, 1);
-  heldDirs.push(dir);
+function pressDir(dir, source = dir) {
+  if (state !== "play" && state !== "ready") return;
+  // Auto-repeat and duplicate bindings must not steal priority from a newer key.
+  if (heldInputs.has(source)) return;
+  heldInputs.set(source, dir);
   queueDir(dir);
 }
 
-function releaseDir(dir) {
-  const index = heldDirs.indexOf(dir);
-  if (index >= 0) heldDirs.splice(index, 1);
-  if (heldDirs.length) queueDir(heldDirs[heldDirs.length - 1]);
+function releaseDir(dir, source = dir) {
+  if (!heldInputs.has(source)) return;
+  const wasLatest = [...heldInputs.keys()].at(-1) === source;
+  heldInputs.delete(source);
+  const remaining = latestHeldDir();
+  if (wasLatest && remaining != null && remaining !== dir) queueDir(remaining);
 }
 
 function eatAt(actor) {
@@ -1026,6 +1022,7 @@ function advancePhase() {
 }
 
 function updatePlay(dt) {
+  lifeTime += dt;
   if (frightLeft > 0) {
     frightLeft -= dt;
     if (frightLeft <= 0) {
@@ -1045,6 +1042,8 @@ function updatePlay(dt) {
   }
 
   player.moving = stepActor(player, dt);
+  turnBuffer = Math.max(0, turnBuffer - dt);
+  if (turnBuffer === 0) player.nextDir = null;
   if (state !== "play") return;
   eatAt(player);
   if (state !== "play") return;
@@ -1080,9 +1079,12 @@ function finishDeath() {
     setStatus(`Game over. Score ${score}.`);
     return;
   }
-  placeActors();
+  phase = "scatter";
+  phaseIndex = 0;
+  phaseLeft = PHASES[0][1];
   frightLeft = 0;
   frightChain = 0;
+  placeActors();
   state = "ready";
   readyLeft = 1.6;
   setStatus("Ready");
@@ -1097,7 +1099,6 @@ function nextLevel() {
   frightChain = 0;
   resetGrid();
   placeActors();
-  levelMark = performance.now();
   state = "ready";
   readyLeft = 1.7;
   hud();
@@ -1389,7 +1390,6 @@ function fit() {
 function startGame() {
   score = 0;
   lives = DIFFICULTIES[difficulty].lives;
-  heldDirs.length = 0;
   level = 1;
   extraAwarded = false;
   phase = "scatter";
@@ -1400,7 +1400,6 @@ function startGame() {
   floaters = [];
   resetGrid();
   placeActors();
-  levelMark = performance.now();
   state = "ready";
   readyLeft = 1.7;
   deathT = 0;
@@ -1414,6 +1413,7 @@ function startGame() {
 function togglePause() {
   if (state === "play" || state === "ready") {
     state = state === "play" ? "pause-play" : "pause-ready";
+    clearInput();
     showOverlay("Paused", "The maze is holding still.", "Resume");
     setStatus("Paused");
     flushBest();
@@ -1433,13 +1433,16 @@ function onKeyDown(event) {
   if (event.target === difficultySelect) return;
   if ((event.code === "Enter" || event.code === "Space") &&
       event.target && typeof event.target.closest === "function" && event.target.closest("button")) return;
-  if (event.repeat && KEY_DIR[event.code] == null) return;
+  if (event.repeat) {
+    if (KEY_DIR[event.code] != null) event.preventDefault();
+    return;
+  }
   if (KEY_DIR[event.code] != null) {
     event.preventDefault();
     unlockAudio();
     if (state === "menu" || state === "over") startGame();
     if (state === "pause-play" || state === "pause-ready") return;
-    pressDir(KEY_DIR[event.code]);
+    pressDir(KEY_DIR[event.code], event.code);
     return;
   }
   if (event.code === "Enter" || event.code === "Space") {
@@ -1459,7 +1462,7 @@ function onKeyDown(event) {
 }
 
 function onKeyUp(event) {
-  if (KEY_DIR[event.code] != null) releaseDir(KEY_DIR[event.code]);
+  if (KEY_DIR[event.code] != null) releaseDir(KEY_DIR[event.code], event.code);
 }
 
 function bindDpad() {
@@ -1469,9 +1472,9 @@ function bindDpad() {
       event.preventDefault();
       unlockAudio();
       if (state === "menu" || state === "over") startGame();
-      pressDir(dir);
+      pressDir(dir, button);
     });
-    const release = () => releaseDir(dir);
+    const release = () => releaseDir(dir, button);
     button.addEventListener("pointerup", release);
     button.addEventListener("pointercancel", release);
     button.addEventListener("pointerleave", release);
@@ -1479,6 +1482,7 @@ function bindDpad() {
 }
 
 let swipe = null;
+canvas.addEventListener("pointercancel", () => { swipe = null; });
 canvas.addEventListener("pointerdown", (event) => {
   swipe = { x: event.clientX, y: event.clientY };
 });
@@ -1532,7 +1536,7 @@ function frame(now) {
     simLag -= 1 / 60;
     steps += 1;
   }
-  if (steps === 3) simLag = 0;
+  // Keep sub-step remainder so 30/60/144 Hz displays share the same simulation pace.
   tickMusic();
   if (bestDirty && now - lastBestFlush > 2500) {
     lastBestFlush = now;
@@ -1542,7 +1546,16 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 window.addEventListener("pagehide", flushBest);
+function suspendInput() {
+  swipe = null;
+  clearInput();
+  if (state === "play" || state === "ready") togglePause();
+}
+window.addEventListener("blur", suspendInput);
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) flushBest();
+  if (document.hidden) {
+    suspendInput();
+    flushBest();
+  }
 });
 requestAnimationFrame(frame);

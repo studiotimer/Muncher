@@ -65,8 +65,8 @@ function game(initial = {}) {
   return { run, select, elements, values, listeners };
 }
 
-test("Normal preserves original game balance and existing record", () => {
-  const g = game({ "muncher-best": "4321" });
+test("Normal preserves baseline speeds and uses a revision-specific record", () => {
+  const g = game({ "muncher-best": "9999", "muncher-flow-best-normal": "4321" });
   assert.equal(g.run("state"), "menu");
   assert.equal(g.run("difficulty"), "normal");
   assert.equal(g.elements.best.textContent, "4321");
@@ -109,16 +109,16 @@ test("Difficulty is locked during play and pause, and can change on game over", 
 });
 
 test("Records are separate and selected mode persists across reloads", () => {
-  const g = game({ "muncher-best": "700" });
+  const g = game({ "muncher-best": "700", "muncher-flow-best-normal": "100" });
   g.select("easy");
   g.run("startGame(); addScore(250); lives = 1; finishDeath()");
-  assert.equal(g.values.get("muncher-best-easy"), "250");
+  assert.equal(g.values.get("muncher-flow-best-easy"), "250");
   g.select("hard");
   assert.equal(g.elements.best.textContent, "0000");
   g.run("startGame(); addScore(300); lives = 1; finishDeath()");
-  assert.equal(g.values.get("muncher-best-hard"), "300");
+  assert.equal(g.values.get("muncher-flow-best-hard"), "300");
   g.select("normal");
-  assert.equal(g.elements.best.textContent, "0700");
+  assert.equal(g.elements.best.textContent, "0100");
   assert.equal(g.values.get("muncher-best"), "700");
   g.select("easy");
   const reopened = game(Object.fromEntries(g.values));
@@ -149,4 +149,91 @@ test("Maze progression, ready state and player controls remain operational", () 
   assert.equal(g.run("state"), "ready");
   assert.equal(g.run("difficulty"), "normal");
   g.run("draw()");
+});
+
+test("A queued corner consumes actual travel distance, with no snap or wall clipping", () => {
+  const g = game();
+  // This intersection has legal east and north paths.
+  g.run("startGame(); update(2); Object.assign(player, cellCenter(4,5), {dir:RIGHT,acc:0}); player.x -= 7");
+  const x = g.run("player.x"), y = g.run("player.y");
+  g.run("pressDir(UP); releaseDir(UP)");
+  assert.equal(g.run("player.x"), x);
+  assert.equal(g.run("player.y"), y);
+  assert.equal(g.run("player.dir"), g.run("RIGHT"));
+  assert.equal(g.run("player.nextDir"), g.run("UP"));
+  g.run("for (let i=0;i<7;i++) nudge(player)");
+  assert.equal(g.run("player.x"), x+7);
+  assert.equal(g.run("player.y"), y);
+  g.run("nudge(player)");
+  assert.equal(g.run("player.x"), x+7);
+  assert.equal(g.run("player.y"), y-1);
+  assert.equal(g.run("player.nextDir"), null);
+});
+
+test("Reverse is immediate without moving or expending a pixel", () => {
+  const g = game();
+  g.run("startGame(); update(2); player.x -= 5");
+  const x = g.run("player.x");
+  g.run("queueDir(RIGHT)");
+  assert.equal(g.run("player.x"), x);
+  assert.equal(g.run("player.dir"), g.run("RIGHT"));
+  g.run("nudge(player)");
+  assert.equal(g.run("player.x"), x+1);
+});
+
+test("An impossible tapped turn expires, while a held turn stays available", () => {
+  const g = game();
+  g.run("startGame(); update(2); Object.assign(player,cellCenter(6,22),{dir:RIGHT,acc:0}); pressDir(UP); releaseDir(UP)");
+  for(let i=0;i<20;i++) g.run("updatePlay(1/60)");
+  assert.equal(g.run("player.nextDir"), null);
+  assert.equal(g.run("queuedTurn()"), null);
+  g.run("pressDir(UP)");
+  for(let i=0;i<20;i++) g.run("updatePlay(1/60)");
+  assert.equal(g.run("queuedTurn()"), g.run("UP"));
+});
+
+test("The newest input wins; duplicate bindings and auto-repeat cannot steal priority", () => {
+  const g = game();
+  g.run("startGame(); update(2); pressDir(LEFT,'KeyA'); pressDir(LEFT,'ArrowLeft'); pressDir(UP,'KeyW'); pressDir(LEFT,'KeyA')");
+  assert.equal(g.run("latestHeldDir()"),g.run("UP"));
+  g.run("releaseDir(LEFT,'KeyA')");
+  assert.equal(g.run("latestHeldDir()"),g.run("UP"));
+  g.run("releaseDir(UP,'KeyW')");
+  assert.equal(g.run("latestHeldDir()"),g.run("LEFT"));
+  g.run("releaseDir(LEFT,'ArrowLeft')");
+  assert.equal(g.run("latestHeldDir()"),null);
+});
+
+test("Ready input is buffered, pause and window blur clear movement intentions", () => {
+  const g = game();
+  g.run("startGame(); pressDir(RIGHT); releaseDir(RIGHT)");
+  assert.equal(g.run("player.dir"),g.run("LEFT"));
+  g.run("update(2); nudge(player)");
+  assert.equal(g.run("player.dir"),g.run("RIGHT"));
+  g.run("pressDir(UP)");
+  g.listeners.get("blur")();
+  assert.equal(g.run("state"),"pause-play");
+  assert.equal(g.run("heldInputs.size"),0);
+  assert.equal(g.run("player.nextDir"),null);
+  g.run("resume()");
+  assert.equal(g.run("state"),"play");
+});
+
+test("Enemy release counts only active life time and new pellets, scaled by difficulty", () => {
+  for(const mode of ["easy","normal","hard"]){
+    const g=game();
+    g.select(mode);
+    g.run("startGame(); update(2); togglePause(); update(120)");
+    assert.equal(g.run("lifeTime"),0);
+    assert.equal(g.run("canLeave(ghosts[1])"),false);
+    g.run("resume(); lifeTime=ghosts[1].releaseTime*DIFFICULTIES[difficulty].releaseScale + .01");
+    assert.equal(g.run("canLeave(ghosts[1])"),true);
+    g.run("pelletsEaten=50; phase='chase'; finishDeath()");
+    assert.equal(g.run("phase"),"scatter");
+    assert.equal(g.run("lifeTime"),0);
+    assert.equal(g.run("lifePelletsStart"),50);
+    assert.equal(g.run("canLeave(ghosts[1])"),false);
+    g.run("pelletsEaten+=Math.ceil(ghosts[1].releaseDots*DIFFICULTIES[difficulty].releaseScale)");
+    assert.equal(g.run("canLeave(ghosts[1])"),true);
+  }
 });
