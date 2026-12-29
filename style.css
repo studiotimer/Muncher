@@ -11,3 +11,6 @@ h1{font-size:clamp(31px,5vw,56px);text-transform:uppercase;margin:9px 0 13px;let
 #kit{display:block;color:var(--lit);margin-top:4px}#kit:empty{display:none}#kits{display:grid;gap:8px;margin:12px auto 0}#kits button{color:var(--lit);text-align:left}#kits span{display:block;font-weight:500;color:#e0eaff;margin-top:3px}#kits button:hover{background:#263759}
 @media(min-width:801px) and (max-width:920px){main{grid-template-columns:150px auto 150px;gap:11px;padding:4px}.actions button{padding:7px 5px}}
 @media(max-width:380px){.stats{gap:6px}#lives{display:grid;grid-template-columns:auto auto}.actions{flex-direction:column;gap:2px}.actions button{padding:3px 5px}h2,output{font-size:14px}}
+
+.mixer{font-size:12px;color:#c5d7ef;padding:9px;border:1px solid #354565;border-radius:9px;background:#10182e}.mixer summary{cursor:pointer;font-weight:800}.mixer label{display:block;margin-top:7px}.mixer input{width:100%;accent-color:var(--lit);display:block}.mixer small{font-size:10px;letter-spacing:0;display:block;margin-top:5px}
+@media(max-width:800px),(pointer:coarse) and (orientation:portrait){.mixer{position:relative;min-width:80px;padding:5px}.mixer[open]{position:absolute;right:6px;bottom:60px;z-index:9;width:180px;box-shadow:0 5px 25px #000b}.mixer small{display:block}}

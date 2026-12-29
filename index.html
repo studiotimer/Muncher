@@ -18,7 +18,11 @@
 </div></div></div>
 <section class="right">
 <div class="actions"><button id="mute">Sound on</button><button id="pause" aria-label="Pause or resume">Pause</button></div>
-<div class="energy"><small>Phase dash</small><button id="dash">Ready</button><div class="rail"><div id="charge"></div></div><p>Pass through danger. Collect 24 sparks to recharge.</p></div>
+<details class="mixer"><summary>Audio mix</summary>
+<label for="mix-master">Master</label><input id="mix-master" type="range" min="0" max="100" value="88">
+<label for="mix-music">Music</label><input id="mix-music" type="range" min="0" max="100" value="66">
+<label for="mix-effects">Effects</label><input id="mix-effects" type="range" min="0" max="100" value="94">
+<small id="audio-status">Audio files loading</small></details><div class="energy"><small>Phase dash</small><button id="dash">Ready</button><div class="rail"><div id="charge"></div></div><p>Pass through danger. Collect 24 sparks to recharge.</p></div>
 <div class="chain"><small>Chain</small><output id="combo">×1</output><div class="rail"><div id="chainbar"></div></div><p id="power"></p></div>
 <div class="keys"><kbd>↑ ↓ ← →</kbd> Move<br><kbd>Space</kbd> Dash<br><kbd>P</kbd> Pause &nbsp; <kbd>M</kbd> Sound</div>
 </section>

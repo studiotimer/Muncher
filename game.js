@@ -35,7 +35,7 @@ const KEY_DIR = {
   KeyW: UP,
 };
 
-const BEST_KEY = "muncher-foley-best";
+const BEST_KEY = "muncher-assets-best";
 const TURN_BUFFER_SECONDS = 0.30;
 const DIFFICULTY_KEY = "muncher-difficulty";
 const DIFFICULTIES = Object.freeze({
@@ -311,11 +311,12 @@ function ensureAudio(){
   if(audio.ctx)return;
   const ctx=new AudioContext({latencyHint:"interactive"});
   const master=ctx.createGain(),music=ctx.createGain(),sfx=ctx.createGain();
-  master.gain.value=muted?0:.88;
-  music.gain.value=.66;
-  sfx.gain.value=.94;
+  master.gain.value=muted?0:masterVolume;
+  music.gain.value=musicVolume;
+  sfx.gain.value=effectsVolume;
   music.connect(master);sfx.connect(master);master.connect(ctx.destination);
-  Object.assign(audio,{ctx,master,music,sfx,buffers:renderScore(ctx),foley:renderFoley(ctx)});
+  Object.assign(audio,{ctx,master,music,sfx,buffers:renderScore(ctx),foley:renderFoley(ctx),loaded:0,loading:null});
+  loadAssets(ctx);
 }
 function cancelEffects(){
   for(const node of audio.effects){try{node.stop()}catch{}}
@@ -370,7 +371,64 @@ function tickMusic(){
 // Original Muncher foley palette: bubbles, rubber, glass and ceramic.
 // Pre-render short, non-melodic cues once. Each gameplay event starts
 // a single buffer immediately on the audio clock.
-const FOLEY_STYLE="bubble-glass-v1";
+const FOLEY_STYLE="kenney-cc0-files-v1";
+const SFX_FILES=Object.freeze({
+  "bonus": "audio/bonus.wav",
+  "capture": "audio/capture.wav",
+  "clear": "audio/clear.wav",
+  "combo": "audio/combo.wav",
+  "crystal": "audio/crystal.wav",
+  "danger": "audio/danger.wav",
+  "dash": "audio/dash.wav",
+  "death": "audio/death.wav",
+  "equip": "audio/equip.wav",
+  "life": "audio/life.wav",
+  "popA": "audio/popA.wav",
+  "popB": "audio/popB.wav",
+  "ready": "audio/ready.wav"
+});
+let assetBytes=null;
+let pendingStart=false;
+function preloadAssets(){
+  if(assetBytes||typeof fetch!=="function")return;
+  assetBytes=Promise.all(Object.entries(SFX_FILES).map(async([name,path])=>{
+    try{
+      const response=await fetch(path);
+      if(!response.ok)throw Error(response.status);
+      return [name,await response.arrayBuffer()];
+    }catch(err){console.warn("SFX unavailable",path,err);return [name,null]}
+  }));
+}
+function loadAssets(ctx){
+  if(typeof fetch!=="function"||typeof ctx.decodeAudioData!=="function")return;
+  preloadAssets();
+  audio.loading=assetBytes.then(entries=>Promise.all(entries.map(async([name,bytes])=>{
+    if(!bytes)return;
+    try{
+      const buffer=await ctx.decodeAudioData(bytes);
+      audio.foley[name]=buffer;audio.loaded++;
+    }catch(err){console.warn("SFX decode failed",name,err)}
+  }))).then(()=>{
+    audio.loading=null;
+    ui("audio-status").textContent=audio.loaded===Object.keys(SFX_FILES).length?"File assets ready":audio.loaded+" / "+Object.keys(SFX_FILES).length+" files · fallback active";
+    if(pendingStart){
+      pendingStart=false;playBtn.disabled=false;startGame();
+    }
+  });
+}
+let masterVolume=.88,musicVolume=.66,effectsVolume=.94;
+function mixValue(key,defaultValue){
+  const v=Number(loadSetting("muncher-mix-"+key,String(defaultValue)));
+  return Number.isFinite(v)?Math.max(0,Math.min(1,v)):defaultValue;
+}
+function applyMix(){
+  if(!audio.ctx)return;
+  const t=audio.ctx.currentTime;
+  audio.master.gain.setTargetAtTime(muted?0:masterVolume,t,.008);
+  audio.music.gain.setTargetAtTime(musicVolume,t,.008);
+  audio.sfx.gain.setTargetAtTime(effectsVolume,t,.008);
+}
+
 function renderFoley(ctx){
   const result={},rate=SCORE_RATE;
   function build(name,sec,level,shape){
@@ -444,7 +502,7 @@ function flushBest() {
 
 function setMuted(next) {
   muted = next;
-  if(audio.master)audio.master.gain.setTargetAtTime(muted?0:.88,audio.ctx.currentTime,.008);
+  applyMix();
   if(muted)cancelEffects();
   muteBtn.textContent = muted ? "Sound off" : "Sound on";
   muteBtn.setAttribute("aria-pressed", muted ? "true" : "false");
@@ -1303,6 +1361,10 @@ function fit(){
   ctx.setTransform(canvas.width/WIDTH,0,0,canvas.height/HEIGHT,0,0);
 }
 function startGame() {
+  if(audio.loading){
+    pendingStart=true;playBtn.disabled=true;playBtn.textContent="Loading audio…";return;
+  }
+  playBtn.disabled=false;playBtn.textContent="Start run";
   cancelEffects();stopMusic(true);audio.mode="off";
   kit=longest=0;
   score = 0;
@@ -1352,7 +1414,7 @@ function onKeyDown(event) {
     event.preventDefault();equip(Number(event.code.slice(-1)));return;
   }
   // Let native controls handle keyboard input while focused.
-  if (event.target === difficultySelect) return;
+  if (event.target === difficultySelect || event.target?.type==="range") return;
   if ((event.code === "Enter" || event.code === "Space") &&
       event.target && typeof event.target.closest === "function" && event.target.closest("button")) return;
   if (event.code==="Space" && state==="play"){
@@ -1442,6 +1504,17 @@ window.addEventListener("keyup", onKeyUp);
 window.addEventListener("resize", fit);
 bindDpad();
 
+preloadAssets();
+for(const [key,get,set] of [
+  ["master",()=>masterVolume,v=>masterVolume=v],
+  ["music",()=>musicVolume,v=>musicVolume=v],
+  ["effects",()=>effectsVolume,v=>effectsVolume=v]
+]){
+  set(mixValue(key,get()));
+  const control=ui("mix-"+key);
+  control.value=String(Math.round(get()*100));
+  control.addEventListener("input",()=>{set(Number(control.value)/100);saveSetting("muncher-mix-"+key,String(get()));applyMix()});
+}
 setDifficulty(loadSetting(DIFFICULTY_KEY, "normal"));
 setMuted(loadSetting(MUTE_KEY, "0") === "1");
 resetGrid();

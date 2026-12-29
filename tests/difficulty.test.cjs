@@ -66,7 +66,7 @@ function game(initial = {}) {
 }
 
 test("Normal preserves baseline speeds and uses a revision-specific record", () => {
-  const g = game({ "muncher-best": "9999", "muncher-foley-best-normal": "4321" });
+  const g = game({ "muncher-best": "9999", "muncher-assets-best-normal": "4321" });
   assert.equal(g.run("state"), "menu");
   assert.equal(g.run("difficulty"), "normal");
   assert.equal(g.elements.best.textContent, "4321");
@@ -109,14 +109,14 @@ test("Difficulty is locked during play and pause, and can change on game over", 
 });
 
 test("Records are separate and selected mode persists across reloads", () => {
-  const g = game({ "muncher-best": "700", "muncher-flow-best-normal": "999", "muncher-foley-best-normal": "100" });
+  const g = game({ "muncher-best": "700", "muncher-flow-best-normal": "999", "muncher-assets-best-normal": "100" });
   g.select("easy");
   g.run("startGame(); addScore(250); lives = 1; finishDeath()");
-  assert.equal(g.values.get("muncher-foley-best-easy"), "250");
+  assert.equal(g.values.get("muncher-assets-best-easy"), "250");
   g.select("hard");
   assert.equal(g.elements.best.textContent, "0000");
   g.run("startGame(); addScore(300); lives = 1; finishDeath()");
-  assert.equal(g.values.get("muncher-foley-best-hard"), "300");
+  assert.equal(g.values.get("muncher-assets-best-hard"), "300");
   g.select("normal");
   assert.equal(g.elements.best.textContent, "0100");
   assert.equal(g.values.get("muncher-best"), "700");
@@ -413,4 +413,25 @@ test("Audio score renders distinct aligned stems and changes intensity without r
   assert.equal(result.resumed,true);
   assert.equal(result.silent,true);
   assert.ok(result.peak.every(p=>p>.015&&p<.8));
+});
+
+test("All 13 replaceable WAV assets have valid, nonempty PCM data",()=>{
+  const g=game(),paths=g.run("Object.values(SFX_FILES)");
+  assert.equal(paths.length,13);
+  const hashes=new Set();
+  for(const path of paths){
+    const b=readFileSync(join(root,path));
+    assert.equal(b.toString("ascii",0,4),"RIFF");
+    assert.equal(b.toString("ascii",8,12),"WAVE");
+    assert.equal(b.readUInt16LE(20),1);
+    assert.equal(b.readUInt16LE(22),1);
+    assert.equal(b.readUInt32LE(24),24000);
+    assert.equal(b.readUInt16LE(34),16);
+    assert.ok(b.length>500);
+    hashes.add(require("node:crypto").createHash("sha256").update(b).digest("hex"));
+  }
+  assert.equal(hashes.size,13);
+  g.elements["mix-music"].value="25";
+  g.elements["mix-music"].emit("input");
+  assert.equal(g.values.get("muncher-mix-music"),"0.25");
 });
