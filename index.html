@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Muncher</title>
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
   <main id="cabinet">
@@ -18,7 +18,7 @@
         <strong id="level">1</strong>
       </div>
       <div class="stat">
-        <span>Best</span>
+        <span id="best-label">Best · Normal</span>
         <strong id="best">0000</strong>
       </div>
     </header>
@@ -26,9 +26,18 @@
     <div id="stage">
       <canvas id="board" width="456" height="576" aria-label="Muncher maze"></canvas>
       <div id="overlay">
-        <p class="eyebrow">maze chase</p>
+        <p class="eyebrow">Maze chase</p>
         <h1 id="title">Muncher</h1>
         <p id="blurb">Eat every pellet. Energizers turn the ghosts around.</p>
+        <div id="new-run">
+          <label for="difficulty">Difficulty</label>
+          <select id="difficulty" aria-describedby="difficulty-desc">
+            <option value="easy">Easy</option>
+            <option value="normal" selected>Normal</option>
+            <option value="hard">Hard</option>
+          </select>
+          <p id="difficulty-desc">Original pace · 3 lives</p>
+        </div>
         <button id="play" type="button">Play</button>
       </div>
     </div>
@@ -48,6 +57,6 @@
     <p id="status" class="sr" aria-live="polite"></p>
   </main>
   <script src="maze.js?v=4"></script>
-  <script src="game.js?v=4"></script>
+  <script src="game.js?v=5"></script>
 </body>
 </html>

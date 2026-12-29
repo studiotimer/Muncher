@@ -36,6 +36,12 @@ const KEY_DIR = {
 };
 
 const BEST_KEY = "muncher-best";
+const DIFFICULTY_KEY = "muncher-difficulty";
+const DIFFICULTIES = Object.freeze({
+  easy: { label: "Easy", lives: 4, ghostSpeed: 0.85, powerTime: 1.35, description: "Slower opponents · 4 lives · longer power-ups" },
+  normal: { label: "Normal", lives: 3, ghostSpeed: 1, powerTime: 1, description: "Original pace · 3 lives" },
+  hard: { label: "Hard", lives: 2, ghostSpeed: 1.13, powerTime: 0.75, description: "Faster opponents · 2 lives · shorter power-ups" },
+});
 const MUTE_KEY = "muncher-muted";
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -43,6 +49,10 @@ const canvas = document.getElementById("board");
 const ctx = canvas.getContext("2d", { alpha: false });
 const scoreEl = document.getElementById("score");
 const bestEl = document.getElementById("best");
+const bestLabelEl = document.getElementById("best-label");
+const newRunEl = document.getElementById("new-run");
+const difficultySelect = document.getElementById("difficulty");
+const difficultyDesc = document.getElementById("difficulty-desc");
 const levelEl = document.getElementById("level");
 const livesEl = document.getElementById("lives");
 const overlay = document.getElementById("overlay");
@@ -58,6 +68,7 @@ let pelletsLeft = 0;
 let pelletsEaten = 0;
 let score = 0;
 let best = 0;
+let difficulty = "normal";
 let lives = 3;
 let level = 1;
 let extraAwarded = false;
@@ -154,9 +165,32 @@ function saveSetting(key, value) {
   }
 }
 
+function bestKey() {
+  // Keep existing Normal high scores under the original storage key.
+  return difficulty === "normal" ? BEST_KEY : `${BEST_KEY}-${difficulty}`;
+}
+
+function setDifficulty(next) {
+  if (state !== "menu" && state !== "over") return;
+  if (!Object.prototype.hasOwnProperty.call(DIFFICULTIES, next)) next = "normal";
+  flushBest();
+  difficulty = next;
+  difficultySelect.value = difficulty;
+  difficultyDesc.textContent = DIFFICULTIES[difficulty].description;
+  best = Math.max(0, Number(loadSetting(bestKey(), "0")) || 0);
+  bestDirty = false;
+  saveSetting(DIFFICULTY_KEY, difficulty);
+  if (state === "menu") {
+    lives = DIFFICULTIES[difficulty].lives;
+    renderLives();
+  }
+  hud();
+}
+
 function hud() {
   scoreEl.textContent = pad(score);
   bestEl.textContent = pad(best);
+  bestLabelEl.textContent = `Best · ${DIFFICULTIES[difficulty].label}`;
   levelEl.textContent = String(level);
 }
 
@@ -173,6 +207,7 @@ function showOverlay(title, blurb, button) {
   titleEl.textContent = title;
   blurbEl.textContent = blurb;
   playBtn.textContent = button;
+  newRunEl.hidden = state !== "menu" && state !== "over";
   overlay.hidden = false;
   stage.classList.add("dim");
 }
@@ -580,7 +615,7 @@ function startSting() {
 function flushBest() {
   if (!bestDirty) return;
   bestDirty = false;
-  saveSetting(BEST_KEY, String(best));
+  saveSetting(bestKey(), String(best));
 }
 
 function setMuted(next) {
@@ -697,7 +732,7 @@ function speedOf(actor) {
   if (actor.mode === "eyes") return 3.7;
   if (actor.mode === "frightened") return 1.45;
   if (actor.mode === "house") return 1.25;
-  return 2.25 * mul;
+  return 2.25 * mul * DIFFICULTIES[difficulty].ghostSpeed;
 }
 
 function pixelsUntilCenter(actor) {
@@ -916,7 +951,7 @@ function eatAt(actor) {
 }
 
 function frighten() {
-  frightLeft = Math.max(2.4, 6 - (level - 1) * 0.35);
+  frightLeft = Math.max(2.4, 6 - (level - 1) * 0.35) * DIFFICULTIES[difficulty].powerTime;
   frightChain = 0;
   for (const ghost of ghosts) {
     if (ghost.mode === "chase" || ghost.mode === "scatter" || ghost.mode === "frightened") {
@@ -1353,7 +1388,8 @@ function fit() {
 
 function startGame() {
   score = 0;
-  lives = 3;
+  lives = DIFFICULTIES[difficulty].lives;
+  heldDirs.length = 0;
   level = 1;
   extraAwarded = false;
   phase = "scatter";
@@ -1393,6 +1429,10 @@ function resume() {
 }
 
 function onKeyDown(event) {
+  // Let native controls handle keyboard input while focused.
+  if (event.target === difficultySelect) return;
+  if ((event.code === "Enter" || event.code === "Space") &&
+      event.target && typeof event.target.closest === "function" && event.target.closest("button")) return;
   if (event.repeat && KEY_DIR[event.code] == null) return;
   if (KEY_DIR[event.code] != null) {
     event.preventDefault();
@@ -1453,6 +1493,8 @@ canvas.addEventListener("pointerup", (event) => {
   queueDir(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? RIGHT : LEFT) : dy > 0 ? DOWN : UP);
 });
 
+difficultySelect.addEventListener("change", () => setDifficulty(difficultySelect.value));
+
 playBtn.addEventListener("click", () => {
   unlockAudio();
   if (state === "pause-play" || state === "pause-ready") resume();
@@ -1467,7 +1509,7 @@ window.addEventListener("keyup", onKeyUp);
 window.addEventListener("resize", fit);
 bindDpad();
 
-best = Number(loadSetting(BEST_KEY, "0")) || 0;
+setDifficulty(loadSetting(DIFFICULTY_KEY, "normal"));
 setMuted(loadSetting(MUTE_KEY, "0") === "1");
 resetGrid();
 placeActors();
@@ -1499,6 +1541,7 @@ function frame(now) {
   draw();
   requestAnimationFrame(frame);
 }
+window.addEventListener("pagehide", flushBest);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) flushBest();
 });

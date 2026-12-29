@@ -22,7 +22,7 @@ body {
   color: var(--ink);
 }
 
-button, p { font: inherit; }
+button, p, select { font: inherit; }
 
 #cabinet {
   width: max-content;
@@ -84,7 +84,7 @@ header { padding: 2px 8px 12px; }
   touch-action: none;
 }
 
-#stage.dim #board { filter: brightness(0.42) saturate(0.85); }
+#stage.dim #board { filter: brightness(0.27) saturate(0.85); }
 
 #overlay {
   position: absolute;
@@ -94,8 +94,12 @@ header { padding: 2px 8px 12px; }
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 24px;
-  gap: 8px;
+  padding: clamp(12px, 3vw, 24px);
+  gap: 12px;
+  overflow-y: auto;
+  justify-content: safe center;
+  background: radial-gradient(ellipse at 50% 45%, rgba(13, 17, 37, .90), rgba(7, 9, 22, .45) 69%, transparent);
+
 }
 
 #overlay[hidden] { display: none; }
@@ -110,7 +114,7 @@ header { padding: 2px 8px 12px; }
 
 h1 {
   margin: 0;
-  font-size: clamp(40px, 8vw, 64px);
+  font-size: clamp(36px, 8vw, 64px);
   line-height: 0.95;
   letter-spacing: -0.04em;
   color: var(--yellow);
@@ -119,11 +123,34 @@ h1 {
 
 #blurb {
   margin: 4px 0 10px;
-  max-width: 32ch;
+  max-width: 30ch;
   color: var(--muted);
   line-height: 1.4;
 }
 
+#new-run {
+  width: min(250px, 100%);
+  display: grid;
+  gap: 6px;
+  padding: 13px;
+  border: 1px solid rgba(125, 211, 252, .24);
+  border-radius: 12px;
+  background: rgba(14, 20, 39, .85);
+}
+#new-run[hidden] { display: none; }
+#new-run label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .12em; }
+#difficulty {
+  width: 100%;
+  background: #1a2541;
+  color: var(--ink);
+  border: 1px solid #405475;
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+#difficulty:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 3px; }
+#difficulty-desc { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.35; min-height: 2.7em; }
 #play, #mute, #dpad button {
   border: 0;
   cursor: pointer;
@@ -135,7 +162,8 @@ h1 {
   font-weight: 800;
   font-size: 16px;
   border-radius: 999px;
-  padding: 12px 28px;
+  padding: 13px 35px;
+  min-width: min(220px, 100%);
   box-shadow: 0 8px 24px rgba(255, 214, 80, 0.25);
 }
 
