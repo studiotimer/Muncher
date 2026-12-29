@@ -66,7 +66,7 @@ function game(initial = {}) {
 }
 
 test("Normal preserves baseline speeds and uses a revision-specific record", () => {
-  const g = game({ "muncher-best": "9999", "muncher-ai-best-normal": "4321" });
+  const g = game({ "muncher-best": "9999", "muncher-neon-best-normal": "4321" });
   assert.equal(g.run("state"), "menu");
   assert.equal(g.run("difficulty"), "normal");
   assert.equal(g.elements.best.textContent, "4321");
@@ -109,14 +109,14 @@ test("Difficulty is locked during play and pause, and can change on game over", 
 });
 
 test("Records are separate and selected mode persists across reloads", () => {
-  const g = game({ "muncher-best": "700", "muncher-flow-best-normal": "999", "muncher-ai-best-normal": "100" });
+  const g = game({ "muncher-best": "700", "muncher-flow-best-normal": "999", "muncher-neon-best-normal": "100" });
   g.select("easy");
   g.run("startGame(); addScore(250); lives = 1; finishDeath()");
-  assert.equal(g.values.get("muncher-ai-best-easy"), "250");
+  assert.equal(g.values.get("muncher-neon-best-easy"), "250");
   g.select("hard");
   assert.equal(g.elements.best.textContent, "0000");
   g.run("startGame(); addScore(300); lives = 1; finishDeath()");
-  assert.equal(g.values.get("muncher-ai-best-hard"), "300");
+  assert.equal(g.values.get("muncher-neon-best-hard"), "300");
   g.select("normal");
   assert.equal(g.elements.best.textContent, "0100");
   assert.equal(g.values.get("muncher-best"), "700");
@@ -314,4 +314,57 @@ test("Frightened and chase decisions never choose a prohibited corridor",()=>{
     }
     return true;
   })()`),true);
+});
+
+test("Every sector is connected, renderable, and supports returning bots",()=>{
+  const g=game();
+  g.run("startGame()");
+  for(let level=1;level<=4;level++){
+    assert.equal(g.run("level"),level);
+    g.run("draw();syncPanel()");
+    assert.equal(g.run('findCells("o").length'),4);
+    assert.equal(g.run("NAV.cells.every(i=>distanceField(navCell({c:9,r:22}))[i]>=0)"),true);
+    assert.equal(g.run(`(()=>{
+      const ghost=ghosts[0];
+      for(const id of NAV.cells){
+        const {c,r}=cellFromNav(id);
+        Object.assign(ghost,cellCenter(c,r),{mode:"eyes",dir:RIGHT});
+        let count=0;
+        while(ghost.mode==="eyes" && count++<ROWS*COLS*TILE)if(!nudge(ghost))return false;
+        if(ghost.mode!=="house")return false;
+      }
+      return true;
+    })()`),true);
+    g.run("nextLevel()");
+  }
+  assert.equal(g.run("MAZE_ROWS===FIRST_MAZE"),true);
+});
+test("Dash protects briefly and recharges through chains",()=>{
+  const g=game();
+  g.run('startGame();state="play";dash();Object.assign(ghosts[0],{x:player.x,y:player.y,mode:"chase"});catchGhosts()');
+  assert.equal(g.run("state"),"play");
+  assert.equal(g.run("charge"),0);
+  g.run("togglePause();effects(1)");
+  assert.equal(g.run("dashTime"),.56);
+  g.run("resume();effects(.7);catchGhosts()");
+  assert.equal(g.run("state"),"die");
+  g.run('startGame();state="play";dash();for(const {c,r} of findCells(".").slice(0,32))eatAt(cellCenter(c,r))');
+  assert.equal(g.run("charge"),24);
+  assert.equal(g.run("multi()"),5);
+  assert.equal(g.run("score"),840);
+  g.run("effects(2)");
+  assert.equal(g.run("multi()"),1);
+});
+test("Sector upgrades expire on replacement and restart",()=>{
+  const g=game();
+  g.run('startGame();state="win";update(2)');
+  assert.equal(g.run("state"),"kit");
+  g.run('equip(1);update(2);dash()');
+  assert.equal(g.run("dashTime"),.9);
+  g.run('chooseKit();equip(2);frighten()');
+  assert.equal(g.run("frightLeft"),7.3);
+  g.run("chooseKit();equip(3);chain=52");
+  assert.equal(g.run("multi()"),7);
+  g.run("startGame()");
+  assert.equal(g.run("kit+longest+chain"),0);
 });

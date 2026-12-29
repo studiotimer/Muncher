@@ -1,68 +1,26 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Muncher</title>
-  <link rel="stylesheet" href="style.css?v=6">
-</head>
-<body>
-  <main id="cabinet">
-    <header>
-      <div class="stat">
-        <span>Score</span>
-        <strong id="score">0000</strong>
-      </div>
-      <div class="stat">
-        <span>Level</span>
-        <strong id="level">1</strong>
-      </div>
-      <div class="stat">
-        <span id="best-label">Best · Normal</span>
-        <strong id="best">0000</strong>
-      </div>
-    </header>
-
-    <div id="stage">
-      <canvas id="board" width="456" height="576" aria-label="Muncher maze"></canvas>
-      <div id="overlay">
-        <p class="eyebrow">Maze chase</p>
-        <h1 id="title">Muncher</h1>
-        <p id="blurb">Eat every pellet. Energizers turn the ghosts around.</p>
-        <div id="new-run">
-          <label for="difficulty">Difficulty</label>
-          <select id="difficulty" aria-describedby="difficulty-desc">
-            <option value="easy">Easy</option>
-            <option value="normal" selected>Normal</option>
-            <option value="hard">Hard</option>
-          </select>
-          <p id="difficulty-desc">Balanced chase · 3 lives</p>
-          <div class="opponent-guide" aria-label="Opponent strategies">
-            <span title="Follows your last known position"><i style="--role:#ff5d73"></i>Tracker</span>
-            <span title="Patrols nearby intersections"><i style="--role:#ff8ec9"></i>Gatekeeper</span>
-            <span title="Guards pellet-rich areas"><i style="--role:#5ee0ff"></i>Harvester</span>
-            <span title="Covers neglected routes"><i style="--role:#ffb020"></i>Scout</span>
-          </div>
-        </div>
-        <button id="play" type="button">Play</button>
-      </div>
-    </div>
-
-    <footer>
-      <div id="lives" aria-label="Lives"></div>
-      <p class="keys">Arrows / WASD · tap ahead to turn · P pause · M mute</p>
-      <button id="mute" type="button" aria-pressed="false">Sound on</button>
-    </footer>
-
-    <div id="dpad">
-      <button type="button" data-dir="3" aria-label="Up">▲</button>
-      <button type="button" data-dir="2" aria-label="Left">◀</button>
-      <button type="button" data-dir="1" aria-label="Down">▼</button>
-      <button type="button" data-dir="0" aria-label="Right">▶</button>
-    </div>
-    <p id="status" class="sr" aria-live="polite"></p>
-  </main>
-  <script src="maze.js?v=4"></script>
-  <script src="game.js?v=7"></script>
-</body>
-</html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Muncher • Neon Run</title><link rel="stylesheet" href="style.css"></head>
+<body><main>
+<section class="left">
+<div class="brand">MUNCH<span>ER</span></div>
+<div class="zone"><small>Sector <b id="level">1</b></small><h2 id="sector"></h2><div class="rail"><div id="progress"></div></div><strong id="remaining"></strong><small id="kit"></small></div>
+<div class="stats"><div><small>Score</small><output id="score">0000</output></div><div><small id="best-label">Best</small><output id="best"></output></div></div>
+<div id="lives" aria-label="Lives"></div>
+</section>
+<div id="stage"><canvas id="board" width="456" height="576" aria-label="Muncher circuit"></canvas>
+<div id="overlay"><div class="panel">
+<small id="eyebrow">Neon run</small><h1 id="title">Muncher</h1><p id="blurb"></p>
+<div id="new-run"><label for="difficulty">Difficulty</label><select id="difficulty"><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select>
+<p id="difficulty-desc"></p></div><div id="kits" hidden>
+<button id="kit1">1 · Slipstream <span>Dash for 0.9 seconds</span></button>
+<button id="kit2">2 · Reactor <span>Two extra seconds per crystal</span></button>
+<button id="kit3">3 · Overclock <span>Longer chains and a 7× cap</span></button>
+</div><button id="play">Start run</button>
+</div></div></div>
+<section class="right">
+<div class="actions"><button id="mute">Sound on</button><button id="pause" aria-label="Pause or resume">Pause</button></div>
+<div class="energy"><small>Phase dash</small><button id="dash">Ready</button><div class="rail"><div id="charge"></div></div><p>Pass through danger. Collect 24 sparks to recharge.</p></div>
+<div class="chain"><small>Chain</small><output id="combo">×1</output><div class="rail"><div id="chainbar"></div></div><p id="power"></p></div>
+<div class="keys"><kbd>↑ ↓ ← →</kbd> Move<br><kbd>Space</kbd> Dash<br><kbd>P</kbd> Pause &nbsp; <kbd>M</kbd> Sound</div>
+</section>
+<div id="dpad"><button data-dir="2">←</button><button data-dir="3">↑</button><button data-dir="1">↓</button><button data-dir="0">→</button></div>
+<p id="status" aria-live="polite"></p></main><script src="maze.js"></script><script src="game.js"></script></body></html>
