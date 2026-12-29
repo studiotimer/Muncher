@@ -35,7 +35,7 @@ const KEY_DIR = {
   KeyW: UP,
 };
 
-const BEST_KEY = "muncher-neon-best";
+const BEST_KEY = "muncher-resonance-best";
 const TURN_BUFFER_SECONDS = 0.30;
 const DIFFICULTY_KEY = "muncher-difficulty";
 const DIFFICULTIES = Object.freeze({
@@ -260,332 +260,175 @@ const B4 = 493.88;
 const F5 = 698.46;
 const A5 = 880;
 
+// Original Neon Run score. Render three phase-aligned stems once, then let
+// the audio device clock play them. No per-frame note scheduling or reverb.
 const audio = {
-  ctx: null,
-  master: null,
-  music: null,
-  sfx: null,
-  noise: null,
-  mode: "off",
-  nextNote: 0,
-  step: 0,
-  pad: [],
+  ctx:null, master:null, music:null, sfx:null, mode:"off",
+  buffers:null, stems:[], effects:new Set(), offset:0, started:0,
 };
+const SCORE_BPM=128;
+const SCORE_RATE=22050;
+const STEP=60/SCORE_BPM/4;
+const LOOP_STEPS=128;
+const hz=n=>440*2**((n-69)/12);
 
-function arrange(bpm, parts) {
-  const length = parts[0].seq.length;
-  const steps = Array.from({ length }, () => []);
-  for (const part of parts) {
-    if (part.seq.length !== length) throw new Error(`Soundtrack part length ${part.seq.length}, expected ${length}`);
-    part.seq.forEach((token, index) => {
-      if (token == null) return;
-      if (token === "k") {
-        steps[index].push({ kick: true });
-        return;
-      }
-      if (token === "h") {
-        steps[index].push({ hat: true });
-        return;
-      }
-      const notes = Array.isArray(token) ? token : [token];
-      for (const freq of notes) {
-        steps[index].push({
-          f: freq,
-          d: part.d,
-          v: part.v,
-          type: part.type,
-          filter: part.filter,
-          harm: part.harm || 0,
-        });
-      }
-    });
+function renderScore(ctx){
+  const size=Math.round(SCORE_RATE*STEP*LOOP_STEPS);
+  const buffers=[0,1,2].map(()=>ctx.createBuffer(2,size,SCORE_RATE));
+  const channels=buffers.map(b=>[b.getChannelData(0),b.getChannelData(1)]);
+  let seed=0x89fd21;
+  function noise(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/2147483648-1}
+  function mix(stem,step,duration,pan,sample){
+    const start=Math.round(step*STEP*SCORE_RATE),n=Math.round(duration*SCORE_RATE);
+    const [l,r]=channels[stem],lg=Math.sqrt((1-pan)/2),rg=Math.sqrt((1+pan)/2);
+    for(let i=0;i<n;i++){
+      const t=i/SCORE_RATE,env=Math.min(1,i/88,(n-i)/132);
+      const v=sample(t)*env,j=(start+i)%size;
+      l[j]+=v*lg;r[j]+=v*rg;
+    }
   }
-  return { bpm, steps };
+  const bass=[38,34,41,43,38,34,36,45];
+  const chords=[[62,65,69,76],[58,62,65,69],[60,65,69,72],[59,62,67,74],
+                [62,65,69,76],[58,62,65,72],[60,64,67,74],[61,64,69,76]];
+  for(let bar=0;bar<8;bar++){
+    const start=bar*16,root=bass[bar],chord=chords[bar];
+    // Four-on-the-floor kick with a tight offbeat hat and snappy backbeat.
+    for(let k=0;k<16;k++){
+      if(k%4===0)mix(0,start+k,.17,0,t=>.26*Math.exp(-t*23)*Math.sin(2*Math.PI*(47*t+3.3*(1-Math.exp(-t*45)))));
+      if(k===4||k===12)mix(0,start+k,.115,.09,t=>.09*Math.exp(-t*24)*(noise()*.72+.28*Math.sin(2*Math.PI*177*t)));
+      if(k%2===0||k===15){
+        let prev=0;
+        mix(0,start+k,.055,k%4===2?.45:-.45,t=>{const x=noise(),y=x-prev;prev=x;return y*.028*Math.exp(-t*65)});
+      }
+      if([0,3,6,8,10,14].includes(k)){
+        const f=hz(root+(k===6?12:k===14?7:0));
+        mix(0,start+k,STEP*1.8,0,t=>{const a=2*Math.PI*f*t;return .13*Math.exp(-t*6)*(Math.sin(a)+.42*Math.sin(2*a)+.18*Math.sin(3*a))});
+      }
+      // Syncopated glass keys, with a distinct second phrase.
+      if([2,5,7,11,15].includes(k)){
+        const note=chord[([2,5,7,11,15].indexOf(k)+bar)%4]+(k===11?12:0),f=hz(note);
+        mix(0,start+k,.27,k%2?.5:-.45,t=>.048*Math.exp(-t*12)*Math.sin(2*Math.PI*f*t+.65*Math.exp(-t*14)*Math.sin(4*Math.PI*f*t)));
+      }
+      // The chase stem adds a driving sixteenth-note pulse and percussion.
+      if(k%2===1||k===6||k===14){
+        const f=hz(root+12+(k%4===3?7:0));
+        mix(1,start+k,.092,-.24,t=>.074*Math.exp(-t*13)*(Math.sin(2*Math.PI*f*t)+.48*Math.sin(6*Math.PI*f*t)));
+      }
+      if(k%4===2||k===15)mix(1,start+k,.09,.35,t=>.038*noise()*Math.exp(-t*43));
+      // Crystal surge introduces an octave-bright, syncopated lead motif.
+      if([0,3,5,8,12].includes(k)){
+        const note=chord[([0,3,5,8,12].indexOf(k)+2)%4]+12,f=hz(note);
+        mix(2,start+k,.22,.28,t=>.095*Math.exp(-t*8)*Math.sin(2*Math.PI*f*t+.6*Math.sin(2*Math.PI*f*2*t)*Math.exp(-t*10)));
+      }
+    }
+    for(const [i,n] of chord.entries()){
+      const f=hz(n-12);
+      mix(0,start,STEP*15.8,(i-1.5)*.45,t=>.025*Math.min(1,t*6)*(Math.sin(2*Math.PI*f*t)+.32*Math.sin(2*Math.PI*f*1.004*t)));
+    }
+  }
+  // Bound all stems to leave headroom for simultaneous effects.
+  for(const pair of channels)for(const data of pair)
+    for(let i=0;i<data.length;i++)data[i]=Math.tanh(data[i]);
+  return buffers;
 }
-
-function every(length, test, mark) {
-  return Array.from({ length }, (_, index) => (test(index) ? mark : null));
-}
-
-const MUSIC = {
-  menu: arrange(96, [
-    { seq: [A2, null, E2, null, A2, null, C3, E3, F2, null, C3, null, E2, null, A2, E2], d: 0.32, v: 0.1, type: "sine" },
-    { seq: [A4, C5, E5, D5, C5, E5, A5, G5, E5, C5, D5, E5, C5, B4, A4, E4], d: 0.28, v: 0.07, type: "triangle", filter: 2200, harm: 0.2 },
-    { seq: [[A3, C4, E4], null, null, null, null, null, null, null, [F3, A3, C4], null, null, null, [E3, G3, B3], null, null, null], d: 0.22, v: 0.035, type: "sine" },
-    { seq: every(16, (index) => index % 4 === 0, "k"), d: 0, v: 0, type: "sine" },
-    { seq: every(16, (index) => index % 2 === 1, "h"), d: 0, v: 0, type: "sine" },
-  ]),
-  ready: arrange(108, [
-    { seq: [A2, null, E2, null, A2, C3, E3, A2], d: 0.24, v: 0.11, type: "sine" },
-    { seq: [A4, C5, E5, A5, G5, E5, D5, E5], d: 0.22, v: 0.075, type: "triangle", filter: 2400, harm: 0.18 },
-    { seq: every(8, (index) => index % 4 === 0, "k"), d: 0, v: 0, type: "sine" },
-    { seq: every(8, (index) => index % 2 === 1, "h"), d: 0, v: 0, type: "sine" },
-  ]),
-  cruise: arrange(108, [
-    {
-      seq: [A2, null, A2, C3, E2, null, A2, E2, G2, null, G2, B2, D3, null, G2, D3, F2, null, F2, A2, C3, null, F2, C3, E2, null, E2, G2, B2, null, E2, B2],
-      d: 0.26, v: 0.11, type: "sine",
-    },
-    {
-      seq: [E5, D5, C5, E5, D5, C5, A4, C5, B4, D5, G5, E5, D5, B4, G4, B4, C5, A4, F4, A4, C5, E5, D5, C5, B4, E5, D5, B4, C5, B4, A4, E4],
-      d: 0.24, v: 0.072, type: "triangle", filter: 2400, harm: 0.16,
-    },
-    {
-      seq: [[A3, C4, E4], null, null, null, null, null, null, null, [G3, B3, D4], null, null, null, null, null, null, null, [F3, A3, C4], null, null, null, null, null, null, null, [E3, G3, B3], null, null, null, null, null, null, null],
-      d: 0.34, v: 0.032, type: "sine",
-    },
-    { seq: every(32, (index) => index % 4 === 0, "k"), d: 0, v: 0, type: "sine" },
-    { seq: every(32, (index) => index % 2 === 1, "h"), d: 0, v: 0, type: "sine" },
-  ]),
-  hunt: arrange(132, [
-    {
-      seq: [A2, C3, E3, A2, C3, E3, A2, G2, G2, B2, D3, G2, B2, D3, G2, F2, F2, A2, C3, F2, A2, C3, F2, E2, E2, G2, B2, E2, G2, B2, E2, A2],
-      d: 0.16, v: 0.12, type: "sine",
-    },
-    {
-      seq: [E5, G5, E5, null, D5, E5, C5, D5, B4, D5, G5, D5, B4, null, G4, B4, A4, C5, F4, A4, C5, E5, C5, null, B4, E5, G5, E5, D5, B4, E5, null],
-      d: 0.14, v: 0.078, type: "triangle", filter: 2600, harm: 0.14,
-    },
-    {
-      seq: [[A3, E4], null, [C4, E4], null, [A3, E4], null, [C4, G4], null, [G3, D4], null, [B3, D4], null, [G3, D4], null, [B3, F4], null, [F3, C4], null, [A3, C4], null, [F3, C4], null, [A3, E4], null, [E3, B3], null, [G3, B3], null, [E3, B3], null, [G3, D4], null],
-      d: 0.12, v: 0.03, type: "sine",
-    },
-    { seq: every(32, (index) => index % 2 === 0, "k"), d: 0, v: 0, type: "sine" },
-    { seq: every(32, (index) => index % 2 === 1, "h"), d: 0, v: 0, type: "sine" },
-  ]),
-  power: arrange(112, [
-    {
-      seq: [C3, null, G2, null, C3, E3, G3, C3, F2, null, C3, null, F3, A3, C4, F3, G2, null, D3, null, G3, B3, D4, G2, C3, E3, G3, C4, E3, null, G2, C3],
-      d: 0.2, v: 0.11, type: "sine",
-    },
-    {
-      seq: [E5, G5, C6, G5, E5, D5, C5, D5, F5, A5, C6, A5, G5, F5, E5, C5, D5, G5, B5, G5, F5, E5, D5, B4, C5, E5, G5, E5, D5, C5, G4, C5],
-      d: 0.18, v: 0.074, type: "triangle", filter: 2800, harm: 0.28,
-    },
-    {
-      seq: [[C4, E4, G4], null, null, null, null, null, null, null, [F3, A3, C4], null, null, null, null, null, null, null, [G3, B3, D4], null, null, null, null, null, null, null, [C4, E4, G4], null, null, null, null, null, null, null],
-      d: 0.28, v: 0.034, type: "sine", harm: 0.2,
-    },
-    { seq: every(32, (index) => index % 4 === 0 || index % 8 === 6, "k"), d: 0, v: 0, type: "sine" },
-    { seq: every(32, (index) => index % 2 === 1, "h"), d: 0, v: 0, type: "sine" },
-  ]),
-};
-
-function unlockAudio() {
+function unlockAudio(){
   if(typeof AudioContext==="undefined")return;
   ensureAudio();
-  if (audio.ctx.state === "suspended") audio.ctx.resume();
+  if(audio.ctx.state==="suspended")audio.ctx.resume().catch(()=>{});
 }
-
-function makeReverb(ctx) {
-  const seconds = 1.35;
-  const length = Math.floor(ctx.sampleRate * seconds);
-  const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
-  for (let channel = 0; channel < 2; channel++) {
-    const data = impulse.getChannelData(channel);
-    for (let i = 0; i < length; i++) {
-      const taper = (1 - i / length) ** 2.4;
-      data[i] = (Math.random() * 2 - 1) * taper;
+function ensureAudio(){
+  if(audio.ctx)return;
+  const ctx=new AudioContext({latencyHint:"interactive"});
+  const master=ctx.createGain(),music=ctx.createGain(),sfx=ctx.createGain();
+  master.gain.value=muted?0:.88;
+  music.gain.value=.66;
+  sfx.gain.value=.94;
+  music.connect(master);sfx.connect(master);master.connect(ctx.destination);
+  Object.assign(audio,{ctx,master,music,sfx,buffers:renderScore(ctx)});
+}
+function cancelEffects(){
+  for(const node of audio.effects){try{node.stop()}catch{}}
+  audio.effects.clear();
+}
+function stopMusic(reset=false){
+  if(!audio.ctx)return;
+  if(audio.stems.length){
+    audio.offset=(audio.offset+Math.max(0,audio.ctx.currentTime-audio.started))%audio.buffers[0].duration;
+    for(const {src,gain} of audio.stems){
+      try{src.stop()}catch{}
+      src.disconnect();gain.disconnect();
     }
+    audio.stems=[];
   }
-  return impulse;
+  if(reset)audio.offset=0;
 }
-
-function ensureAudio() {
-  if (audio.ctx) return;
-  const ctx = new AudioContext();
-  const master = ctx.createGain();
-  master.gain.value = muted?0:0.95;
-  const dry = ctx.createGain();
-  dry.gain.value = 0.82;
-  const wet = ctx.createGain();
-  wet.gain.value = 0.28;
-  const reverb = ctx.createConvolver();
-  reverb.buffer = makeReverb(ctx);
-  const comp = ctx.createDynamicsCompressor();
-  comp.threshold.value = -16;
-  comp.knee.value = 18;
-  comp.ratio.value = 2.8;
-  comp.attack.value = 0.008;
-  comp.release.value = 0.22;
-  master.connect(dry);
-  master.connect(reverb);
-  reverb.connect(wet);
-  dry.connect(comp);
-  wet.connect(comp);
-  comp.connect(ctx.destination);
-
-  const music = ctx.createGain();
-  music.gain.value = 0.0001;
-  const sfx = ctx.createGain();
-  sfx.gain.value = 0.9;
-  music.connect(master);
-  sfx.connect(master);
-
-  const noiseLen = Math.floor(ctx.sampleRate * 0.08);
-  const noise = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
-  const noiseData = noise.getChannelData(0);
-  for (let i = 0; i < noiseLen; i++) noiseData[i] = Math.random() * 2 - 1;
-
-  audio.ctx = ctx;
-  audio.master = master;
-  audio.music = music;
-  audio.sfx = sfx;
-  audio.noise = noise;
+function desiredMusic(){
+  if(muted||!audio.ctx||document.hidden)return "off";
+  if(state.startsWith("pause"))return "hold";
+  if(state==="die"||state==="win"||state==="ready")return "cue";
+  if(state==="menu"||state==="over"||state==="kit")return "menu";
+  if(frightLeft>0)return "power";
+  return phase==="chase"?"hunt":"cruise";
 }
-
-function voice({ freq, dur = 0.2, type = "sine", vol = 0.05, dest, slide, delay = 0, attack = 0.014, filter, harm = 0, when }) {
-  if (!audio.ctx || muted) return;
-  const ctx = audio.ctx;
-  const start = when ?? ctx.currentTime + delay;
-  const gain = ctx.createGain();
-  const osc = ctx.createOscillator();
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, start);
-  if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(40, slide), start + dur);
-
-  if (filter) {
-    const lowpass = ctx.createBiquadFilter();
-    lowpass.type = "lowpass";
-    lowpass.frequency.setValueAtTime(filter, start);
-    lowpass.Q.value = 0.55;
-    osc.connect(lowpass);
-    lowpass.connect(gain);
-  } else {
-    osc.connect(gain);
-  }
-
-  if (harm > 0) {
-    const overtone = ctx.createOscillator();
-    const overGain = ctx.createGain();
-    overtone.type = "sine";
-    overtone.frequency.setValueAtTime(freq * 2, start);
-    overGain.gain.value = harm;
-    overtone.connect(overGain);
-    overGain.connect(gain);
-    overtone.start(start);
-    overtone.stop(start + dur + 0.03);
-  }
-
-  gain.gain.setValueAtTime(0.0001, start);
-  gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), start + attack);
-  gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
-  if(!dest && ctx.createStereoPanner){
-    const pan=ctx.createStereoPanner();
-    pan.pan.value=(player.x/WIDTH-.5)*1.25;
-    gain.connect(pan);pan.connect(audio.sfx);
-  }else gain.connect(dest || audio.sfx);
-  osc.start(start);
-  osc.stop(start + dur + 0.03);
-}
-
-function drumKick(when) {
-  voice({ freq: 164, dur: 0.13, slide: 48, type: "sine", vol: 0.16, dest: audio.music, when, attack: 0.002 });
-}
-
-function noiseTick(when, vol) {
-  if (!audio.ctx || muted) return;
-  const src = audio.ctx.createBufferSource();
-  src.buffer = audio.noise;
-  const filter = audio.ctx.createBiquadFilter();
-  filter.type = "highpass";
-  filter.frequency.value = 1800;
-  const gain = audio.ctx.createGain();
-  gain.gain.setValueAtTime(vol, when);
-  gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.045);
-  src.connect(filter);
-  filter.connect(gain);
-  gain.connect(audio.music);
-  src.start(when);
-  src.stop(when + 0.05);
-}
-
-function stopPad() {
-  if (!audio.ctx) {
-    audio.pad = [];
+function tickMusic(){
+  if(!audio.ctx)return;
+  const mode=desiredMusic();
+  if(mode===audio.mode)return;
+  audio.mode=mode;
+  if(["off","hold","cue"].includes(mode)){
+    stopMusic(mode==="cue");
+    if(mode!=="cue")cancelEffects();
     return;
   }
-  const now = audio.ctx.currentTime;
-  for (const node of audio.pad) {
-    node.gain.gain.cancelScheduledValues(now);
-    node.gain.gain.setValueAtTime(Math.max(0.0001, node.gain.gain.value), now);
-    node.gain.gain.linearRampToValueAtTime(0.0001, now + 0.18);
-    node.osc.stop(now + 0.22);
-  }
-  audio.pad = [];
+  const mix=mode==="menu"?[.55,0,0]:mode==="hunt"?[1,.95,0]:mode==="power"?[.88,.35,1]:[1,0,0];
+  const now=audio.ctx.currentTime;
+  if(!audio.stems.length){
+    audio.started=now+.005;
+    audio.stems=audio.buffers.map((buffer,i)=>{
+      const src=audio.ctx.createBufferSource(),gain=audio.ctx.createGain();
+      src.buffer=buffer;src.loop=true;gain.gain.value=mix[i];
+      src.connect(gain);gain.connect(audio.music);
+      src.start(audio.started,audio.offset);
+      return {src,gain};
+    });
+  }else audio.stems.forEach(({gain},i)=>{
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setTargetAtTime(mix[i],now,.025);
+  });
 }
-
-function desiredMusic() {
-  if (muted || !audio.ctx) return "off";
-  if (state === "menu" || state === "over") return "menu";
-  if (state === "pause-play" || state === "pause-ready") return "hold";
-  if (state === "die") return "dead";
-  if (state === "win" || state === "kit") return "clear";
-  if (state === "ready") return "ready";
-  if (frightLeft > 0) return "power";
-  if (phase === "chase") return "hunt";
-  return "cruise";
+// Immediate dry effects. Dispose of every completed voice and cancel pending
+// stings on mute/pause so they cannot spill into resumed gameplay.
+function voice({freq,dur=.2,type="sine",vol=.05,slide,delay=0,attack=.006,filter,harm=0}){
+  if(!audio.ctx||muted||document.hidden||audio.ctx.state!=="running")return;
+  const ctx=audio.ctx,start=ctx.currentTime+delay,osc=ctx.createOscillator(),gain=ctx.createGain();
+  osc.type=type;osc.frequency.setValueAtTime(freq,start);
+  if(slide)osc.frequency.exponentialRampToValueAtTime(Math.max(40,slide),start+dur);
+  const nodes=[osc,gain];
+  if(filter){
+    const low=ctx.createBiquadFilter();low.type="lowpass";low.frequency.value=filter;
+    osc.connect(low);low.connect(gain);nodes.push(low);
+  }else osc.connect(gain);
+  gain.gain.setValueAtTime(.0001,start);
+  gain.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),start+Math.min(attack,dur*.25));
+  gain.gain.exponentialRampToValueAtTime(.0001,start+dur);
+  if(ctx.createStereoPanner){
+    const pan=ctx.createStereoPanner();pan.pan.value=(player.x/WIDTH-.5)*1.25;
+    gain.connect(pan);pan.connect(audio.sfx);nodes.push(pan);
+  }else gain.connect(audio.sfx);
+  audio.effects.add(osc);
+  osc.onended=()=>{audio.effects.delete(osc);nodes.forEach(n=>n.disconnect())};
+  osc.start(start);osc.stop(start+dur+.006);
 }
-
-function setMusicMode(mode) {
-  if (audio.mode === mode) return;
-  audio.mode = mode;
-  audio.step = 0;
-  audio.nextNote = audio.ctx.currentTime + 0.03;
-  const now = audio.ctx.currentTime;
-  const gain = audio.music.gain;
-  gain.cancelScheduledValues(now);
-  gain.setValueAtTime(Math.max(0.0001, gain.value), now);
-  const quiet = mode === "off" || mode === "hold" || mode === "dead";
-  gain.linearRampToValueAtTime(quiet ? 0.0001 : 0.95, now + 0.2);
-  stopPad();
-}
-
-function tickMusic() {
-  if (!audio.ctx) return;
-  const mode = desiredMusic();
-  if (mode !== audio.mode) setMusicMode(mode);
-  const pattern = MUSIC[mode];
-  if (!pattern) return;
-  if (audio.nextNote < audio.ctx.currentTime - 0.05) audio.nextNote = audio.ctx.currentTime + 0.03;
-  const tempo = pattern.bpm * (mode === "hunt" ? Math.min(1.12, 1 + (level - 1) * 0.025) : 1);
-  const stepDur = 60 / tempo / 2;
-  const horizon = audio.ctx.currentTime + 0.5;
-  while (audio.nextNote < horizon) {
-    const events = pattern.steps[audio.step % pattern.steps.length];
-    if (events) {
-      for (const event of events) {
-        if (event.kick) drumKick(audio.nextNote);
-        else if (event.hat) noiseTick(audio.nextNote, 0.02);
-        else {
-          voice({
-            freq: event.f,
-            dur: event.d,
-            type: event.type,
-            vol: event.v,
-            filter: event.filter,
-            harm: event.harm || 0,
-            dest: audio.music,
-            when: audio.nextNote,
-            attack: 0.012,
-          });
-        }
-      }
-    }
-    audio.step += 1;
-    audio.nextNote += stepDur;
-  }
-}
-
 function munch() {
   dotFlip ^= 1;
   voice({
-    freq: (dotFlip ? D5 : G4)*(1+.1*(multi()-1)),
-    dur: 0.09,
+    freq: (dotFlip ? 1150 : 920)*(1+.07*(multi()-1)),
+    slide: 260,
+    dur: 0.045,
     type: "triangle",
-    vol: 0.055,
-    filter: 1500,
-    attack: 0.004,
+    vol: 0.075,
+    filter: 2500,
+    attack: 0.001,
   });
 }
 
@@ -639,7 +482,8 @@ function flushBest() {
 
 function setMuted(next) {
   muted = next;
-  if(audio.master)audio.master.gain.setTargetAtTime(muted?0:.95,audio.ctx.currentTime,.012);
+  if(audio.master)audio.master.gain.setTargetAtTime(muted?0:.88,audio.ctx.currentTime,.008);
+  if(muted)cancelEffects();
   muteBtn.textContent = muted ? "Sound off" : "Sound on";
   muteBtn.setAttribute("aria-pressed", muted ? "true" : "false");
   saveSetting(MUTE_KEY, muted ? "1" : "0");
@@ -1499,6 +1343,7 @@ function fit(){
   ctx.setTransform(canvas.width/WIDTH,0,0,canvas.height/HEIGHT,0,0);
 }
 function startGame() {
+  cancelEffects();stopMusic(true);audio.mode="off";
   kit=longest=0;
   score = 0;
   lives = DIFFICULTIES[difficulty].lives;
@@ -1526,6 +1371,7 @@ function togglePause() {
   if (state === "play" || state === "ready") {
     state = state === "play" ? "pause-play" : "pause-ready";
     clearInput();
+    tickMusic();
     showOverlay("Paused", "The maze is holding still.", "Resume");
     setStatus("Paused");
     flushBest();
@@ -1537,6 +1383,7 @@ function togglePause() {
 function resume() {
   state = state === "pause-ready" ? "ready" : "play";
   hideOverlay();
+  tickMusic();
   setStatus(state === "ready" ? "Ready" : `Level ${level}`);
 }
 
@@ -1670,7 +1517,7 @@ function frame(now) {
   draw();
   requestAnimationFrame(frame);
 }
-window.addEventListener("pagehide", flushBest);
+window.addEventListener("pagehide",()=>{flushBest();stopMusic(true);cancelEffects();audio.mode="off";});
 function suspendInput() {
   swipe = null;
   clearInput();
@@ -1680,6 +1527,7 @@ window.addEventListener("blur", suspendInput);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     suspendInput();
+    tickMusic();
     flushBest();
   }
 });
