@@ -1409,6 +1409,75 @@ function resume() {
   setStatus(state === "ready" ? "Ready" : `Level ${level}`);
 }
 
+// Standard browser gamepad mapping (DualShock 4 over USB or Bluetooth).
+const PAD_SOURCE = "gamepad";
+let padIndex = -1, padButtons = [], padDirection = null;
+let padArmed = false;
+function pollGamepad() {
+  let pads = [];
+  try { pads = Array.from(navigator.getGamepads?.() || []); } catch {}
+  const controller = pads.find(p => p?.connected && p.mapping === "standard" && p.index === padIndex)
+    || pads.find(p => p?.connected && p.mapping === "standard");
+  if (!controller) {
+    if (padIndex !== -1) {
+      if (heldInputs.has(PAD_SOURCE)) releaseDir(heldInputs.get(PAD_SOURCE), PAD_SOURCE);
+      if (state === "play" || state === "ready") togglePause();
+      ui("controller-status").textContent = "Controller disconnected";
+    }
+    padIndex = -1; padButtons = []; padDirection = null; padArmed = false;
+    return;
+  }
+  const buttons = controller.buttons.map(b => b.pressed || b.value > .5);
+  const x = controller.axes[0] || 0, y = controller.axes[1] || 0;
+  let dir = buttons[12] ? UP : buttons[13] ? DOWN : buttons[14] ? LEFT : buttons[15] ? RIGHT : null;
+  if (dir === null && Math.max(Math.abs(x), Math.abs(y)) > .35)
+    dir = Math.abs(x) >= Math.abs(y) ? (x > 0 ? RIGHT : LEFT) : (y > 0 ? DOWN : UP);
+  if (controller.index !== padIndex) {
+    if (heldInputs.has(PAD_SOURCE)) releaseDir(heldInputs.get(PAD_SOURCE), PAD_SOURCE);
+    padIndex = controller.index; padArmed = false;
+    ui("controller-status").textContent = "Controller connected";
+  }
+  // Wait for neutral when entering from the arcade or switching controllers.
+  const inactive = document.hidden || (document.hasFocus && !document.hasFocus());
+  if (inactive || !padArmed) {
+    padArmed = !inactive && dir === null && !buttons.some(Boolean);
+    padButtons = buttons; padDirection = dir;
+    return;
+  }
+  const previous = padButtons;
+  const hit = n => buttons[n] && !previous[n];
+  const changed = dir !== padDirection;
+  padButtons = buttons; padDirection = dir;
+  const confirm = hit(0), dashPressed = hit(2) || hit(7);
+  if (confirm || dashPressed || hit(9) || hit(8) || changed && dir !== null) unlockAudio();
+  if (hit(8)) setMuted(!muted);
+  if (state === "menu" || state === "over") {
+    if (changed && dir !== null) {
+      const modes = Object.keys(DIFFICULTIES);
+      setDifficulty(modes[(modes.indexOf(difficulty) + (dir === LEFT || dir === UP ? 2 : 1)) % modes.length]);
+    }
+    if (confirm && !pendingStart) startGame();
+  } else if (state === "kit") {
+    // Choose an upgrade with the face buttons; Cross selects Slipstream.
+    if (confirm || hit(2)) equip(1);
+    else if (hit(3)) equip(2);
+    else if (hit(1)) equip(3);
+  } else if (hit(9)) {
+    togglePause();
+  } else if (confirm && state.startsWith("pause")) {
+    resume();
+  } else if (confirm && state === "ready") {
+    readyLeft = 0;
+  } else if (dashPressed || confirm) {
+    dash();
+  }
+  const held = heldInputs.get(PAD_SOURCE);
+  if (held !== undefined && (dir !== held || !["ready","play"].includes(state)))
+    releaseDir(held, PAD_SOURCE);
+  if (dir !== null && ["ready","play"].includes(state) && !heldInputs.has(PAD_SOURCE))
+    pressDir(dir, PAD_SOURCE);
+}
+
 function onKeyDown(event) {
   if(state==="kit" && /^Digit[123]$/.test(event.code) && !event.repeat){
     event.preventDefault();equip(Number(event.code.slice(-1)));return;
@@ -1499,6 +1568,7 @@ muteBtn.addEventListener("click", () => {
   setMuted(!muted);
   muteBtn.blur?.();
 });
+window.addEventListener("pointerdown", unlockAudio);
 window.addEventListener("keydown", onKeyDown);
 window.addEventListener("keyup", onKeyUp);
 window.addEventListener("resize", fit);
@@ -1532,6 +1602,7 @@ let simLag = 0;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000 || 0);
   last = now;
+  pollGamepad();
   if (!state.startsWith("pause")) anim += dt;
   simLag += dt;
   let steps = 0;
@@ -1552,6 +1623,7 @@ function frame(now) {
 }
 window.addEventListener("pagehide",()=>{flushBest();stopMusic(true);cancelEffects();audio.mode="off";});
 function suspendInput() {
+  padArmed = false;
   swipe = null;
   clearInput();
   if (state === "play" || state === "ready") togglePause();

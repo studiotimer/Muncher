@@ -35,7 +35,9 @@ function game(initial = {}) {
     };
   }
   const elements = Object.fromEntries(ids.map(id => [id, node()]));
+  const pads = [];
   const context = vm.createContext({
+    navigator: { getGamepads: () => pads },
     document: {
       getElementById: id => elements[id] ?? null,
       querySelectorAll: () => [],
@@ -62,7 +64,7 @@ function game(initial = {}) {
     elements.difficulty.value = value;
     elements.difficulty.emit("change");
   }
-  return { run, select, elements, values, listeners };
+  return { run, select, elements, values, listeners, pads };
 }
 
 test("Normal preserves baseline speeds and uses a revision-specific record", () => {
@@ -434,4 +436,58 @@ test("All 13 replaceable WAV assets have valid, nonempty PCM data",()=>{
   g.elements["mix-music"].value="25";
   g.elements["mix-music"].emit("input");
   assert.equal(g.values.get("muncher-mix-music"),"0.25");
+});
+
+function attachPad(g) {
+  const p = { connected: true, mapping: "standard", index: 0, axes: [0,0,0,0],
+    buttons: Array.from({length:17},()=>({pressed:false,value:0})) };
+  g.pads[0] = p;
+  g.run("pollGamepad()");
+  const poll = () => g.run("pollGamepad()");
+  const press = n => { p.buttons[n].pressed = true; poll(); };
+  const release = n => { p.buttons[n].pressed = false; poll(); };
+  const tap = n => { press(n); release(n); };
+  return {p, poll, press, release, tap};
+}
+test("standard pad starts, steers, dashes and pauses with edge-triggered buttons", () => {
+  const g = game(), c = attachPad(g);
+  assert.equal(g.elements["controller-status"].textContent,"Controller connected");
+  c.tap(15);
+  assert.equal(g.run("difficulty"),"hard");
+  c.tap(0);
+  assert.equal(g.run("state"),"ready");
+  c.tap(0);
+  g.run("update(1/60)");
+  assert.equal(g.run("state"),"play");
+  c.p.axes[0] = .9; c.poll();
+  assert.equal(g.run("heldInputs.get(PAD_SOURCE)"),0);
+  c.press(12);
+  assert.equal(g.run("heldInputs.get(PAD_SOURCE)"),3);
+  c.release(12); c.p.axes[0] = .12; c.poll();
+  assert.equal(g.run("heldInputs.has(PAD_SOURCE)"),false);
+  c.tap(2);
+  assert.equal(g.run("charge"),0);
+  c.press(9); c.poll();
+  assert.equal(g.run("state"),"pause-play");
+  c.release(9); c.tap(0);
+  assert.equal(g.run("state"),"play");
+  c.tap(8); assert.equal(g.run("muted"),true);
+});
+test("disconnect pauses and requires neutral before reconnecting", () => {
+  const g = game(), c = attachPad(g);
+  c.tap(0); c.tap(0); g.run("update(1/60)");
+  c.press(14); g.pads.length=0; c.poll();
+  assert.equal(g.run("state"),"pause-play");
+  assert.equal(g.run("heldInputs.size"),0);
+  g.pads[0]=c.p; c.press(0);
+  assert.equal(g.run("state"),"pause-play");
+  c.release(14); c.release(0); c.tap(0);
+  assert.equal(g.run("state"),"play");
+});
+test("controller can choose sector upgrade", () => {
+  const g=game(), c=attachPad(g);
+  c.tap(0); g.run("chooseKit()");
+  c.tap(3);
+  assert.equal(g.run("kit"),2);
+  assert.equal(g.run("state"),"ready");
 });

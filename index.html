@@ -11,9 +11,9 @@
 <small id="eyebrow">Neon run</small><h1 id="title">Muncher</h1><p id="blurb"></p>
 <div id="new-run"><label for="difficulty">Difficulty</label><select id="difficulty"><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select>
 <p id="difficulty-desc"></p></div><div id="kits" hidden>
-<button id="kit1">1 · Slipstream <span>Dash for 0.9 seconds</span></button>
-<button id="kit2">2 · Reactor <span>Two extra seconds per crystal</span></button>
-<button id="kit3">3 · Overclock <span>Longer chains and a 7× cap</span></button>
+<button id="kit1">1 / □ / × · Slipstream <span>Dash for 0.9 seconds</span></button>
+<button id="kit2">2 / △ · Reactor <span>Two extra seconds per crystal</span></button>
+<button id="kit3">3 / ○ · Overclock <span>Longer chains and a 7× cap</span></button>
 </div><button id="play">Start run</button>
 </div></div></div>
 <section class="right">
@@ -24,7 +24,7 @@
 <label for="mix-effects">Effects</label><input id="mix-effects" type="range" min="0" max="100" value="94">
 <small id="audio-status">Audio files loading</small></details><div class="energy"><small>Phase dash</small><button id="dash">Ready</button><div class="rail"><div id="charge"></div></div><p>Pass through danger. Collect 24 sparks to recharge.</p></div>
 <div class="chain"><small>Chain</small><output id="combo">×1</output><div class="rail"><div id="chainbar"></div></div><p id="power"></p></div>
-<div class="keys"><kbd>↑ ↓ ← →</kbd> Move<br><kbd>Space</kbd> Dash<br><kbd>P</kbd> Pause &nbsp; <kbd>M</kbd> Sound</div>
+<div class="keys"><div id="controller-status" role="status">PS4 controller supported</div><kbd>↑ ↓ ← →</kbd> Move<br><kbd>Space</kbd> Dash<br><kbd>P</kbd> Pause &nbsp; <kbd>M</kbd> Sound<br>PS4: left stick / D-pad · move / difficulty<br>× start / dash · □ / R2 dash<br>Options pause · Share sound</div>
 </section>
 <div id="dpad"><button data-dir="2">←</button><button data-dir="3">↑</button><button data-dir="1">↓</button><button data-dir="0">→</button></div>
 <p id="status" aria-live="polite"></p></main><script src="maze.js"></script><script src="game.js"></script></body></html>
